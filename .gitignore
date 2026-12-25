@@ -1,0 +1,12 @@
+# 构建与运行产物（仓库内可再生，不入库）
+/target
+/build
+/build_tmp
+/映像件*
+/示例/*.elf
+/示例/*.build
+*.elf.build
+/体检报告.txt
+/体检样本.bin
+*.bundle
+/梦*.bin

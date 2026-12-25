@@ -1,0 +1,58 @@
+# D342 法条雷达基线：只登记没有 named/cited/spec 锚的法条。
+# 格式：Dnnn <类别> <理由>
+# 类别：aggregate=聚合围栏覆盖；doc=设计/文档/发布记录；historical=已执行历史；tool=工具/LSP/例检
+# 新增条目或删除条目须同批改 tests/regressions.rs 的 LAW_RADAR_BASELINE。
+D011 aggregate 题集 Q015/Q016 与 m6_final_acceptance 覆盖早期布尔语义
+D012 aggregate 题集 Q018/T03 与 d290_asi_bit_ops 覆盖复合赋值
+D013 aggregate 内置表由 d258_builtin_spec_coverage 与题集双栏覆盖
+D014 aggregate 题集 Q020/Q021 与 m6_final_acceptance 覆盖分支
+D015 aggregate 题集 Q023/Q024 与 m6_final_acceptance 覆盖循环
+D019 aggregate 类型错误面由 native_diag 与 audit_edges 覆盖
+D022 aggregate 内置族由 d258_builtin_spec_coverage 与题集覆盖
+D024 aggregate 任意精度由 d117_bignum_laws 与 m6_final_acceptance 覆盖
+D039 doc 命名审计为词表/命名宪法记录，无运行语义
+D045 aggregate 内置参数序由 d258_builtin_spec_coverage 与签名表覆盖
+D056 aggregate 浮点乘方由 Q013/X09 与 d290_asi_bit_ops 覆盖
+D061 aggregate 随机值域由 Q084 与 d215/d319 随机围栏覆盖
+D079 doc 自举后 REPL 为产品边界裁定，无运行语义
+D082 doc 1.0 发布面为发布记录
+D083 doc 发布面整备为产品/卫生批
+D084 doc 双许可为许可裁定
+D085 historical 全历史清洗重写为已执行的一次性不可逆操作
+D094 doc 开放项细研为文档与实验裁定材料
+D110 doc 1.1.0 暗伤自审为审计记录
+D111 doc 全面回审为审计记录
+D122 doc 切片语法为纯裁定，不引入
+D152 doc 方案 B 立题书只立题不施工
+D154 aggregate 自举链换种由 bootstrap_* 与 retire_* 聚合围栏覆盖
+D157 tool 标准库例块由 d137_doc_doctests 覆盖
+D158 tool LSP v2 由 d135_lsp_minimal 与 LSP 围栏覆盖
+D162 tool LSP v2 残面由 LSP 围栏覆盖
+D191 tool LSP 收尾由 LSP 围栏覆盖
+D232 aggregate 字素库由库专项围栏与 d137_doc_doctests 覆盖
+D233 aggregate 编码库扩面由编码库围栏与 d137_doc_doctests 覆盖
+D234 aggregate A64 编码器/ELF 由 phase4_a64 聚合围栏覆盖
+D242 aggregate A64 内置分派由 phase4_a64 聚合围栏覆盖
+D243 aggregate A64 字符串内置由 phase4_a64 聚合围栏覆盖
+D262 doc 写相突发归因为归因记录，修法待批
+D263 aggregate rodata 直发等价由 bootstrap_code_twin 与自举链覆盖
+D264 doc 建像分段探针为数据在案、路线改向
+D265 doc 发射相归因工具前置为方案否决记录
+D270 doc 发射堆归因为归因批
+D276 doc 休整批为沉淀归档
+D279 aggregate A64 诊断 slug 由 phase4_a64 诊断围栏覆盖
+D281 doc 休整归位为审计方法学入房规
+D285 aggregate A64 引/设种子/随机由 phase4_a64 聚合围栏覆盖
+D286 aggregate A64 取整由 phase4_a64 聚合围栏覆盖
+D287 aggregate A64 保留由 phase4_a64 聚合围栏覆盖
+D289 aggregate A64 排序由 phase4_a64 聚合围栏覆盖
+D293 aggregate A64 模板插值由 phase4_a64 聚合围栏覆盖
+D294 aggregate A64 远条件跳由 phase4_a64 聚合围栏覆盖
+D297 aggregate A64 块级条件跳远形由 phase4_a64 聚合围栏覆盖
+D299 aggregate A64 排序归并由 phase4_a64 聚合围栏覆盖
+D300 aggregate A64 排序真机面由 phase4_real 的 qemu 围栏覆盖
+D305 aggregate A64 断言等 BIG×FLT 由 phase4_a64 聚合围栏覆盖
+D314 aggregate 诊断期望面由 d292/d312 与 native_diag 聚合围栏覆盖
+D317 doc 重量预算与清道为设计批
+D358 doc 创新路线为规划批
+D360 doc 创新路线复评为规划批

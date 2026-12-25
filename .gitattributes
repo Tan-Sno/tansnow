@@ -1,0 +1,6 @@
+# 行尾与二进制防线（S5-8 立条；D088 按 Rust 官方 .gitattributes 口径补总则）：
+# 文本一律 LF 入库/检出；ELF 为纯二进制永不转换；构建脚本显式 LF（busybox sh 不吞 CRLF）。
+* text=auto eol=lf
+*.sh text eol=lf
+*.tsnow text eol=lf
+*.elf binary

@@ -1,0 +1,18 @@
+# 【已归档·宿主工具面】Rust 宿主（阶段 1–4 脚手架）——S5-8（2026-11-01）起退出构建路径：
+# 语言工具链的构建路径＝自举/构建.sh（四段 ELF＋cat，见 自举/零依赖声明.md），
+# 本 crate 不再参与任何构建；对照基线职能不变（测试套＝归档体的机器裁决）。
+# 口径勘正（2026-12-17）：「归档」只指退出构建路径，不指冻结——src/ 的工具面
+# （CLI／LSP／lint／规范／脱糖）自 D 弧起持续演进；改动走宿主测试闸与宿主／自举 twin 闸。
+[package]
+name = "tansnow"
+version = "2.114.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+unicode-normalization = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_Console"] }

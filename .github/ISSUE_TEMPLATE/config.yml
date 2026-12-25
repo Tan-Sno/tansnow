@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（私密报告）
+    url: https://github.com/Tan-Sno/tansnow/security/advisories/new
+    about: 请勿在公开 Issue 中披露安全漏洞细节；请通过此处私下提交。
+  - name: 贡献指南
+    url: https://github.com/Tan-Sno/tansnow/blob/main/CONTRIBUTING.md
+    about: 提交问题或拉取请求前，请先阅读贡献指南。

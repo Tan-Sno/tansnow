@@ -1,0 +1,19 @@
+Short version for non-lawyers / 简版：
+
+The TanSnow (昙雪) project is dual-licensed under the Apache License, Version 2.0
+and the MIT License. You may use, reproduce, and distribute it under the
+terms of either license, at your option (SPDX: MIT OR Apache-2.0).
+
+昙雪（TanSnow）项目采用 Apache-2.0 与 MIT 双许可：你可以在二者任一条款下使用、
+复制与分发本项目（SPDX 标识：MIT OR Apache-2.0）。
+
+Copyright (c) 2026 The TanSnow Language Authors
+
+Full texts / 完整文本：
+- LICENSE-APACHE  （Apache License, Version 2.0）
+- LICENSE-MIT     （MIT License）
+
+Why dual / 为何双许可：
+- MIT：最短、最宽松，人人好懂；
+- Apache-2.0：含显式专利授权与专利反制条款、明确的商标不授予声明。
+先例：Rust 即采用同一组合（rust-lang/rust：Apache-2.0 OR MIT）。

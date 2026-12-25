@@ -1,0 +1,21 @@
+# ignore 醒锚清单（D347）
+# 列：测试名｜时长/前置｜唤醒触发器（换种后/发布前/手动）｜理由摘要
+# 口径：每个 `#[ignore = "理由"]` 都在此一行；裸 `#[ignore]`／空理由由 regressions d347_ignore_manifest 拒绝。
+# 执行（2026-12-17）：第 3 列即选择器——`sh 自举/验证.sh 发布` 跑「发布前」闸（另加十套件），
+#   `sh 自举/验证.sh 换种` 跑「换种后」闸；两模式强制 TANSNOW_REQUIRE_REAL=1，逐名核 ok，
+#   清单在册而未跑到、归属不唯一或零闸即红（regressions release_gate_selects_wakeup_triggers 对账）；
+#   「手动」闸不自入任何模式，仍按下方各行的跑法手工执行。
+d124_fuzz_tree_vm_long｜两万程序树/VM 分叉抽样（长跑）｜手动｜D124 长跑
+probe_argv_stomp｜写穿复现探针（约 11 分钟；时代工件 build/pdB 缺席即跳过）｜手动｜bug 已修留档
+d126_fuzz_native_sampling_long｜600 案原生抽样（长跑）｜手动｜D126-A1 长跑
+bootstrap_native_image_whitelist｜120 题＋三自举源×6 子进程（S5-7 总验收）｜发布前｜全量镜像围栏
+bootstrap_parser_twin_whitelist｜120 题×3 子进程（release≈4.4s）｜发布前｜协议改动/S5-4 收官
+bootstrap_compiler_twin_whitelist｜120 题＋三源×3 子进程（S5-4 总验收）｜发布前｜全量编译围栏
+bootstrap_code_twin_whitelist｜120 题＋三源×5 子进程（S5-5 总验收）｜发布前｜全量产码围栏
+retire_recipe_whitelist｜120 题配方全链编译＋真跑（E06 root 域显式跳过→119；约 25s）｜发布前｜配方全量围栏
+retire_d385_surface｜库与示例目录全部 .tsnow 经配方编译（WSL）｜发布前｜D385 交付面围栏
+retire_build_recipe_fixpoint｜四幕 fixpoint 经配方（约 54s）｜发布前｜S5-8 验收
+parser_array_literal_capacity｜n≈17,000 撞死（链/宿主双端判据）｜手动｜D257-3 长跑
+retire_a64_selfcross｜cgen.tsnow 自交叉（约 4 分钟）｜换种后｜D257-3a-2d 回归围栏
+d261_a64_three_stage｜qemu 真机三段自举｜换种后｜D261
+d266_peak_budget｜峰预算读数（余量 ≥20MB）｜换种后｜D266 换种/大改 cgen 后必跑
