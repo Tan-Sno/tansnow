@@ -83,10 +83,10 @@ restore_profile() {
 [ -f "$ELF/cgen.elf" ] || { echo "找不到种子工具链：$ELF（用 TANSNOW_REPO 指向仓库根）" >&2; exit 2; }
 
 # —— 种子对账表（sha256；与 自举/零依赖声明.md 同源）——
-LEX=1a47655b37d859d5f49b9b953639d7eca78825cb25b4f5cd351c3cc913ddce92
-PAR=adcb67284925f6478f100ccd95444d8e86a8b7140970d9eae1e166c145307aa4
-COM=7b3fa02a2b80a351c799acf98000e40a284673357bcaa749cd56060582819629
-CGN=a765cf07dd0598ea5df59efc2df978f1987650555884ce44a74f651c565fefd1
+LEX=9d831f960167c6982f17ddaa10991f875ed5555fd0f355a74e71c6ffc903f0ab
+PAR=aa2a35592e9e23743b1aa0b590f626fa33dc5cc8becc32b64b9409cfe4749f7f
+COM=e7e7e8d83b596bd1cc449f3262e92dfc0d3c935b1d25eeac400c01661cd95c22
+CGN=d19d0073948f422d396681bb036a5b97f74ca18b1b38ad2a516c37dcd0e51f69
 
 usage() {
   echo "用法：sh 构建.sh 自检 | 程序 <源.tsnow> [参数...] | 编译 <源.tsnow> [输出.elf] | 交叉 <源.tsnow> [输出.elf] | 校验 <源.tsnow> | 凭据 <产物.elf> [源.tsnow] | 医生" >&2
@@ -526,6 +526,17 @@ case "$MODE" in
   -h|--help|help) usage ;;
 esac
 
+# 纯输入先验（档案 §九.20「先验纯输入再做 OS 操作」）：模式与源文件在建暂存目录、
+# 拷种子、哈希对账**之前**验完——无效模式、缺源、源名撞中间件即时报出。曾：先拷
+# 四段种子并打印「种子对账 4/4 OK」再报用法／缺源，把输入错指向工具链。
+case "$MODE" in
+  自检) ;;
+  程序|编译|交叉|校验)
+    [ -n "${2:-}" ] || usage
+    resolve_src "$2" ;;
+  *) usage ;;
+esac
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/tansnowbuild.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 cp "$ELF/词法器.elf" "$ELF/解析器.elf" "$ELF/编译器.elf" "$ELF/cgen.elf" "$WORK"/
@@ -542,8 +553,6 @@ check_seed cgen.elf "$CGN"
 echo "种子对账 4/4 OK"
 
 if [ "$MODE" = 程序 ]; then
-  [ -n "${2:-}" ] || usage
-  resolve_src "$2"
   cp "$SRC_ABS" "./$SRC_NAME"
   shift 2
   build_front "$SRC_NAME" "$SRC_DIR" prog.elf
@@ -563,9 +572,7 @@ if [ "$MODE" = 程序 ]; then
 fi
 
 if [ "$MODE" = 编译 ]; then
-  [ -n "${2:-}" ] || usage
   OUT_ARG="${3:-}"
-  resolve_src "$2"
   case "$OUT_ARG" in
     "") OUT="${SRC_DIR%/}/${SRC_STEM}.elf" ;;
     /*) OUT="$OUT_ARG" ;;
@@ -586,9 +593,7 @@ if [ "$MODE" = 编译 ]; then
 fi
 
 if [ "$MODE" = 交叉 ]; then
-  [ -n "${2:-}" ] || usage
   OUT_ARG="${3:-}"
-  resolve_src "$2"
   case "$OUT_ARG" in
     "") OUT="${SRC_DIR%/}/${SRC_STEM}.a64.elf" ;;
     /*) OUT="$OUT_ARG" ;;
@@ -609,8 +614,6 @@ if [ "$MODE" = 交叉 ]; then
 fi
 
 if [ "$MODE" = 校验 ]; then
-  [ -n "${2:-}" ] || usage
-  resolve_src "$2"
   cp "$SRC_ABS" "./$SRC_NAME"
   # 到编译器为止：词法/语法/大部分语义错在此显形；产码层内部错误仍只在
   # 编译/程序 模式出现（手册 §1.1 记边界）。不写 dump 之外任何产物。

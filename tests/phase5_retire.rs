@@ -2086,6 +2086,90 @@ fn run_sh(tag: &str, body: &str) -> (String, String, i32) {
     (txt, String::from_utf8_lossy(&o.stderr).to_string(), code)
 }
 
+/// 2026-12-27 数值语义精确化换种批顺带：验证入口在 WSL 跑道（调 Windows cargo）上的**环境跨界闸**。
+///
+/// 病：WSL→Windows interop 子进程缺省不继承 Linux 环境变量（只认 WSLENV 清单——D329 教训），
+/// 而 `自举/验证.sh` 按套件导出的 `TANSNOW_LIB`／`TANSNOW_REQUIRE_REAL=1` 此前不桥接：文档称
+/// 「正规跑道」的 WSL 跑法里，Windows 侧测试进程看不到二者——依赖声明环的夹具报「找不到库」
+/// （tiku 两红实测），真机闸按「缺席即跳过」静默放行（假绿面）。修：入口在 cargo 为 Windows 形
+/// （`/mnt/*`｜`*.exe`）时把二者以 **`/w` 旗标（仅 WSL→Windows 方向）**并入 WSLENV。
+///
+/// 闸法：桩 cargo（busybox sh 脚本，落 `build/vprobe/`——`command -v` 得 `/mnt/*` 形以触发桥接）
+/// 真跑 `验证.sh 换种`：桩内经 interop 起 `cmd.exe` 回显它**实际看到**的两个变量（正向），再由
+/// 该 Windows 侧经 `wsl.exe` 进发行版回显发行版看到的同两变量（反向——即测试进程跑构建配方的
+/// 通路），并按入口的对账口径逐名回「test <名> ... ok」。断言：入口退出 0；正向 `REQ=[1]
+/// LIB=[<仓根，宿主形>]`；反向 `BACK=[] REALB=[]`。证红（2026-12-27）：对修前入口正向回显未定义形
+/// `REQ=[%TANSNOW_REQUIRE_REAL%] LIB=[%TANSNOW_LIB%]`；对首版无旗标桥接反向回显 `BACK=[E:/…]
+/// REALB=[1]`——Windows 形值倒灌回发行版，构建配方的种子词法器按「:」拆声明环，报
+/// 「库搜索路径必须是绝对路径（TANSNOW_LIB）：E」（phase5_retire 9 红、retire 三闸与换种闸全红实测）。
+#[test]
+fn verify_runner_env_crosses_wsl_interop() {
+    if !wsl_ok() {
+        return;
+    }
+    let repo_w = std::env::current_dir()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .replace('\\', "/");
+    let repo = win_to_wsl(&repo_w);
+    let stub = std::env::current_dir()
+        .unwrap()
+        .join("build")
+        .join("vprobe")
+        .join("cargo.exe");
+    std::fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    let back = stub.with_file_name("back.sh");
+    std::fs::write(&back, "echo \"BACK=[$TANSNOW_LIB] REALB=[$TANSNOW_REQUIRE_REAL]\"\n").unwrap();
+    std::fs::write(
+        &stub,
+        "#!/bin/sh\n\
+         # 桩 cargo：记录 interop 子进程实见的环境（正向）；再由 Windows 侧进发行版回显发行版实见（反向）；\n\
+         # 按验证入口的对账口径逐名回 ok 行\n\
+         out=\"${VPROBE_OUT:?}\"\n\
+         /mnt/c/Windows/System32/cmd.exe /c \"echo REQ=[%TANSNOW_REQUIRE_REAL%] LIB=[%TANSNOW_LIB%]\" >> \"$out\" 2>&1\n\
+         /mnt/c/Windows/System32/cmd.exe /c \"C:\\Windows\\System32\\wsl.exe -d ${VPROBE_DISTRO} -e /bin/busybox sh ${VPROBE_BACK}\" >> \"$out\" 2>&1\n\
+         seen=0\n\
+         for a in \"$@\"; do\n\
+           if [ \"$a\" = \"--test-threads=1\" ]; then seen=1; continue; fi\n\
+           if [ \"$seen\" = 1 ]; then echo \"test $a ... ok\"; fi\n\
+         done\n\
+         exit 0\n",
+    )
+    .unwrap();
+    let back_wsl = win_to_wsl(&back.to_str().unwrap().replace('\\', "/"));
+    let body = format!(
+        "S='{r}/build/vprobe'\n\
+         rm -f \"$S/stub.log\"\n\
+         chmod +x \"$S/cargo.exe\"\n\
+         VPROBE_OUT=\"$S/stub.log\"; export VPROBE_OUT\n\
+         VPROBE_DISTRO='{d}'; export VPROBE_DISTRO\n\
+         VPROBE_BACK='{b}'; export VPROBE_BACK\n\
+         CARGO=\"$S/cargo.exe\" sh '{r}/自举/验证.sh' 换种 > \"$S/run.out\" 2>&1\n\
+         echo \"RC:$?\"\n\
+         tail -4 \"$S/run.out\"\n\
+         echo '--- stub ---'\n\
+         cat \"$S/stub.log\"\n\
+         echo EXIT:0\n",
+        r = repo,
+        d = common::wsl_distro(),
+        b = back_wsl
+    );
+    let (txt, err, code) = run_sh("verify_env", &body);
+    assert_eq!(code, 0, "驱动脚本未跑完：{txt}{err}");
+    assert!(txt.contains("RC:0"), "验证入口应通过（桩逐名回 ok）：{txt}{err}");
+    assert!(txt.contains("验证通过"), "验证入口缺通过行：{txt}{err}");
+    let want = format!("REQ=[1] LIB=[{repo_w}]");
+    assert!(
+        txt.contains(&want),
+        "interop 子进程未见到入口导出的环境（应 {want}）——WSLENV 桥接失效：{txt}{err}"
+    );
+    assert!(
+        txt.contains("BACK=[] REALB=[]"),
+        "入口导出的变量倒灌回了发行版（应 BACK=[] REALB=[]）——WSLENV 条目须带 /w 旗标：{txt}{err}"
+    );
+}
+
 #[test]
 fn toml_table_definitions_recipe() {
     if !wsl_ok() {
@@ -2179,8 +2263,8 @@ fn retire_d256_cross_recipe() {
          test -f /tmp/d256c/你好.a64.elf.build\n\
          EM=$(od -An -tu2 -j18 -N2 /tmp/d256c/你好.a64.elf | tr -d ' \\n')\n\
          test \"$EM\" = 183\n\
-         test \"$(wc -c < /tmp/d256c/你好.a64.elf)\" -eq 124160\n\
-         # D385：运行时自管栈（_start＋L_STK_INIT）与 64 MiB 基座入种子后交叉定尺 118,644→119,284（+640）；2026-12-18 审查修复（排序快照写回＋栈档严格整串）后 119,284→119,328（+44）；2026-12-18 审查修复（三）加 4096 B 构建尾注后 119,328→123,424；D339：118,200→118,644（+444）；D338：A64 文转数长数字精确臂入种子后交叉定尺 116,784→118,200（+1,416）；之十八：rt_big_to_str 全零肢守卫 cbnz 入种子 +4 → 123,428；之二十一：A64 运行 stdin memfd 族（标签 1456..1463／SY_RUN_ITYP／帧 256）入种子 +376 → 123,804；之二十三：A64 递归超深动态文案（L_DIE_DEEP 1464..1466／SY302..305）入种子 +356 → 124,160\n\
+         test \"$(wc -c < /tmp/d256c/你好.a64.elf)\" -eq 125816\n\
+         # D385：运行时自管栈（_start＋L_STK_INIT）与 64 MiB 基座入种子后交叉定尺 118,644→119,284（+640）；2026-12-18 审查修复（排序快照写回＋栈档严格整串）后 119,284→119,328（+44）；2026-12-18 审查修复（三）加 4096 B 构建尾注后 119,328→123,424；D339：118,200→118,644（+444）；D338：A64 文转数长数字精确臂入种子后交叉定尺 116,784→118,200（+1,416）；之十八：rt_big_to_str 全零肢守卫 cbnz 入种子 +4 → 123,428；之二十一：A64 运行 stdin memfd 族（标签 1456..1463／SY_RUN_ITYP／帧 256）入种子 +376 → 123,804；之二十三：A64 递归超深动态文案（L_DIE_DEEP 1464..1466／SY302..305）入种子 +356 → 124,160；数值语义精确化换种批（D393–D395，2026-12-27）：A64 `bg_powf_neg`／`bg_fmod_raw`／`bg_floordiv`／`bg_big_bitlen`／`bg_big_shl`／`bg_div_exact` 入种子 +1,656 → 125,816\n\
          grep -q '^target=aarch64$' /tmp/d256c/你好.a64.elf.build\n\
          TANSNOW_REPO={r} sh /tmp/构建-d256c.sh 凭据 /tmp/d256c/你好.a64.elf > /tmp/d256c/ver.txt\n\
          grep -q 'target=aarch64' /tmp/d256c/ver.txt\n\

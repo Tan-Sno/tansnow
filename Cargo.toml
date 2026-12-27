@@ -5,7 +5,7 @@
 # （CLI／LSP／lint／规范／脱糖）自 D 弧起持续演进；改动走宿主测试闸与宿主／自举 twin 闸。
 [package]
 name = "tansnow"
-version = "2.114.0"
+version = "2.115.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 

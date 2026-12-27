@@ -894,11 +894,23 @@ pub fn json_string(s: &str) -> String {
     out
 }
 
+/// 语句是否终结所在块的控制流：`结果`／`错`／`跳出`／`继续`，或**各分支都已终结**的
+/// `如果` 链——须有 `否则` 臂且每臂的块终结（含嵌套链；Java「cannot complete
+/// normally」同判）。无 `否则` 时链本身仍可能落空，不算终结。
 fn is_terminal(s: &Stmt) -> bool {
-    matches!(
-        s,
-        Stmt::Result(_, _) | Stmt::ErrThrow(_, _) | Stmt::Break(_) | Stmt::Continue(_)
-    )
+    match s {
+        Stmt::Result(_, _) | Stmt::ErrThrow(_, _) | Stmt::Break(_) | Stmt::Continue(_) => true,
+        Stmt::If { arms, els, .. } => {
+            els.is_some()
+                && arms.iter().all(|(_, body)| block_terminal(body))
+                && els.iter().all(|body| block_terminal(body))
+        }
+        _ => false,
+    }
+}
+
+fn block_terminal(body: &[Stmt]) -> bool {
+    body.last().is_some_and(is_terminal)
 }
 
 fn pos_of(s: &Stmt) -> (usize, usize) {
@@ -929,13 +941,18 @@ fn walk_block(stmts: &[Stmt], out: &mut Vec<Lint>) {
             if let Some(next) = stmts.get(i + 1) {
                 let (line, col) = pos_of(next);
                 let (tl, tc) = pos_of(s);
+                let via_if = matches!(s, Stmt::If { .. });
                 out.push(Lint {
                     line,
                     col: Some(col),
                     end_line: None,
                     end_col: None,
                     code: UNREACHABLE_CODE,
-                    msg: "不可达代码：此语句位于 结果／错／跳出／继续 之后".to_string(),
+                    msg: if via_if {
+                        "不可达代码：此语句位于 各分支都已终结的如果 之后".to_string()
+                    } else {
+                        "不可达代码：此语句位于 结果／错／跳出／继续 之后".to_string()
+                    },
                     notes: vec![Note {
                         line: tl,
                         col: Some(tc),
@@ -1658,6 +1675,42 @@ mod tests {
         perm.set_readonly(false);
         std::fs::set_permissions(&f, perm).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `unreachable-code` 贯通「各分支都已终结」的 `如果` 链：有 `否则` 且每臂块终结
+    /// （含嵌套链、`跳出`／`继续`／`错`）时，其后的首句不可达；无 `否则`、有臂落空、
+    /// 或链后无语句时不报（曾：只认紧跟在 结果／错／跳出／继续 之后的语句）。
+    #[test]
+    fn unreachable_after_if_chain_with_all_arms_terminal() {
+        let lint_of = |src: &str| -> Vec<(String, usize)> {
+            let lexed = crate::lexer::lex_in(src, "t.tsnow").unwrap();
+            let stmts = crate::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+            lint_stmts_in_src(&stmts, src)
+                .into_iter()
+                .filter(|l| l.code == UNREACHABLE_CODE)
+                .map(|l| (l.msg.clone(), l.line))
+                .collect()
+        };
+        let both = "函数 f(n) {\n  如果 n { 结果 1 } 否则 { 结果 2 }\n  文本：1\n}\n";
+        let got = lint_of(both);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].1, 3, "报在链后首句");
+        assert!(got[0].0.contains("如果"), "{}", got[0].0);
+        for src in [
+            "函数 f(n) {\n  如果 n { 结果 1 } 否则 { 如果 n > 1 { 结果 2 } 否则 { 结果 3 } }\n  文本：1\n}\n",
+            "循环 i 从 1 到 3 {\n  如果 i == 2 { 跳出 } 否则 { 继续 }\n  文本：i\n}\n",
+            "函数 f(n) {\n  如果 n { 结果 1 } 否则 { 错：【x】 }\n  文本：1\n}\n",
+        ] {
+            assert_eq!(lint_of(src).len(), 1, "{src}");
+        }
+        for src in [
+            "函数 f(n) {\n  如果 n { 结果 1 }\n  文本：1\n}\n",
+            "函数 f(n) {\n  如果 n { } 否则 { 结果 2 }\n  文本：1\n}\n",
+            "函数 f(n) {\n  如果 n { 结果 1 } 否则 { 结果 2 }\n}\n",
+            "循环 i 从 1 到 3 {\n  如果 i == 2 { 跳出 }\n  文本：i\n}\n",
+        ] {
+            assert_eq!(lint_of(src).len(), 0, "{src}");
+        }
     }
 
     #[test]

@@ -12,8 +12,11 @@
 # 相对路径先固化为绝对——脚本随会 cd 入各段工作目录。
 set -e
 [ "$#" -ge 3 ] || { echo "用法：sh round.sh <链目录> <输出目录> <源目录>" >&2; exit 2; }
-# D260-2 保险丝：单文件 ≤20MB（40000×512B）——失控写不再吃盘；合法最大单件＝cgen.elf ~14.2MB
-ulimit -f 40000
+# D260-2 保险丝：单文件 ≤64MiB（131072×512B）——失控写不再吃盘。上限同时是合法产物
+# 的硬顶：cgen.elf 增长逼近时换种会在写盘处被斩断（2026-12-26 审阅修复批：旧值 20MB
+# 时 cgen 已 17.4MB、余量不足 3MB，注释仍写「~14.2MB」）。余量由
+# regressions::reseed_fuse_headroom 守（≥ cgen 种子 2 倍）——逼近即红，同批抬上限。
+ulimit -f 131072
 # D278 帽分档：自举档 3.0GiB（与 hostbuild_stage0.sh HEAP／构建.sh 自检 同值）——
 # c0 由宿主以 3.0 建，链上 cgen 须读同一值方得 c1==c0；用户档 1.85 缺省不动。
 TANSNOW_HEAP=3221225472; export TANSNOW_HEAP

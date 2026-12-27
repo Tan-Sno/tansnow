@@ -17,6 +17,9 @@
 #   TANSNOW_GATE_LIST=1：只列出所选闸（每行「套件 测试名」）后退出，不编译、不运行。
 # 变量：CARGO 可指定 cargo 路径（缺省 cargo）；TANSNOW_REPO 改指仓库根（缺省脚本上两级）。
 # 路径：子进程导出 TANSNOW_LIB 用宿主可读形（LIB_ROOT：MSYS cygpath -m／WSL 调 Windows cargo 用 wslpath -m）。
+# 环境：WSL 调 Windows cargo 时 Linux 环境变量缺省不跨界（只认 WSLENV 清单）——本脚本把
+#   自己导出的 TANSNOW_LIB／TANSNOW_REQUIRE_REAL 以 /w 旗标（仅 WSL→Windows 方向）并入 WSLENV
+#   （见下方桥接块）；调用方自带的 RUSTFLAGS 等须经 WSLENV 自行桥接（同样宜带 /w）。
 REPO="${TANSNOW_REPO:-$(CDPATH= cd "$(dirname "$0")/.." && pwd)}"
 case "$REPO" in
   /*) ;;
@@ -46,6 +49,29 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
         ;;
     esac
     ;;
+esac
+# WSLENV 桥接（2026-12-27 数值语义精确化换种批实证）：WSL 调 Windows cargo（interop）时 Linux
+# 环境变量缺省**不跨界**——只认 WSLENV 清单（D329 教训；build/reseed/hostbuild_stage0.sh 同治）。
+# 本脚本按套件导出的 TANSNOW_LIB／TANSNOW_REQUIRE_REAL 若不入清单，Windows 侧 cargo 与测试进程
+# 看不到：前者致依赖声明环的夹具报「找不到库」，后者使真机闸退回「缺席即跳过」——假绿面。
+# 值已是宿主可读形（LIB_ROOT 经 wslpath -m），按名桥接不做路径转换；调用方其余条目原样保留，
+# 二者同名旧条目（无论旗标）让位于 /w 形。**必须带 /w 旗标（仅 WSL→Windows 方向）**：WSLENV 是双向的，
+# 无旗标时 Windows 侧测试进程再起 wsl.exe 进发行版跑构建配方，Windows 形的值会倒灌回发行版——
+# 种子词法器按「:」拆声明环，报「库搜索路径必须是绝对路径（TANSNOW_LIB）：E」（首版实证：
+# phase5_retire 9 红、发布前 retire 三闸与换种闸全红）。围栏：regressions::verify_runner_and_real_gate
+# （文本）＋phase5_retire::verify_runner_env_crosses_wsl_interop（行为，桩 cargo 真跑本入口：正向可见、反向不倒灌）。
+case "${_cargo_real:-}" in
+  /mnt/*|*.exe)
+    for _v in TANSNOW_LIB TANSNOW_REQUIRE_REAL; do
+      _keep=""
+      for _e in $(printf '%s' "${WSLENV:-}" | tr ':' ' '); do
+        [ -n "$_e" ] || continue
+        [ "${_e%%/*}" = "$_v" ] && continue   # 同名旧条目（无论旗标）让位于 /w 形
+        _keep="${_keep:+$_keep:}$_e"
+      done
+      WSLENV="${_keep:+$_keep:}$_v/w"
+    done
+    export WSLENV ;;
 esac
 ALL="lib tiku regressions phase4_native phase4_a64 phase4_real phase4_spike phase5_bootstrap phase5_retire fuzz"
 GATE=""

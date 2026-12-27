@@ -6967,6 +6967,257 @@ fn d280_a64_fuse_arith() {
     // D302：`^=` 已接 bg_pow，随上表同判；不再拒译。
 }
 
+/// D393：负指数乘方的次正规域——bg_powf_neg＋bg_pow 负臂（INT/BIG 底的 pw_fltneg、
+/// BIG 指数的 pw_expbig 皆汇 pw_go 走 pw_neg）。选择器 emu 输出对 VM 逐字；VM 侧
+/// 先对 Python 对拍值（独立数据面）钉一遍，防两端同病（x86 侧同锚见
+/// phase4_native::d393_pow_neg_subnormal_native）。BIG 一律走计算值（字面量未入幕三）。
+#[test]
+fn d393_pow_neg_subnormal_a64() {
+    let zeros = |n: usize| "0".repeat(n);
+    let vm = |src: &str| -> String {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let mut out = vec![];
+        tansnow::vm::run(&fp, &mut out).unwrap_or_else(|d| panic!("VM: {d}"));
+        out.join("\n")
+    };
+    let src = "文本：2.0 ^ -1074
+文本：2.0 ^ -1073
+文本：-2.0 ^ -1073
+文本：10.0 ^ -310
+文本：7.0 ^ -382
+文本：2.0 ^ -1075
+文本：1e300 ^ -3
+文本：2 ^ -1074
+文本：(2.0 ^ -1074) > 0
+文本：(2.0 ^ -1073) == (2.0 ^ -1074) * 2
+文本：(10.0 ^ -310) == 1e-310
+文本：9007199254740993 ^ -21 == 2.0 ^ -1113";
+    let want = format!(
+        "0.{}5\n0.{}1\n-0.{}1\n0.{}1\n0.{}15\n0\n0\n0.{}5\ntrue\ntrue\ntrue\ntrue",
+        zeros(323),
+        zeros(322),
+        zeros(322),
+        zeros(309),
+        zeros(322),
+        zeros(323)
+    );
+    assert_eq!(vm(src), want, "VM 基线（Python 对拍值）");
+    // 次正规打印逐行走大数通道（一行 5e-324 即耗数十万燃料）——sel_run 的 100 万
+    // 不够整段跑完；与 d304_flt_tostr_extreme_ok 同用 400 万（燃料尽＝「死循环」假象）
+    let sel_run_fuel = |src: &str| -> (Vec<u8>, i64) {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let img = compile_a64(&fp).expect("选择器编译");
+        run_kernel(img, &[], 4_000_000)
+    };
+    let (emu_out, code) = sel_run_fuel(src);
+    assert_eq!(code, 0, "{src} 选择器出口码");
+    assert_eq!(emu_out, format!("{want}\n").as_bytes(), "{src} 两架构 stdout 逐字对拍");
+    // 三端对拍面：非 2 的幂底、BIG 底（3·2^62 与 2^63，计算值）、BIG 指数（−2^63）、FuseBin
+    for src in [
+        "文本：1.5 ^ -1800
+文本：-1.5 ^ -1801",
+        "名 t = 9223372036854775807
+名 b = t + 1
+名 b3 = b + b // 2
+文本：b3 ^ -17
+文本：b ^ -18
+文本：b ^ -16",
+        "名 t = 9223372036854775807
+名 e = t + 1
+文本：1.0 ^ (0 - e)
+文本：2.0 ^ (0 - e) == 0",
+        "名 x = 2.0
+x ^= -1074
+文本：x == 2.0 ^ -1074
+名 y = 3
+y ^= -2000
+文本：y == 3.0 ^ -2000",
+    ] {
+        let want = format!("{}\n", vm(src));
+        let (emu_out, code) = sel_run_fuel(src);
+        assert_eq!(code, 0, "{src} 选择器出口码");
+        assert_eq!(emu_out, want.as_bytes(), "{src} 两架构 stdout 逐字对拍");
+    }
+}
+
+/// D394：浮点整除 `//` 走 bg_floordiv（bg_fmod_raw 拆层＋bg_flt_floor 复用；x86
+/// rt_floordiv 同构）。选择器 emu 输出对 VM 逐字；VM 侧先对 Python 对拍值（独立
+/// 数据面）钉一遍，防两端同病（x86 侧同锚见
+/// phase4_native::d394_float_floordiv_native）。含 BIG×FLT、`//=` 与 `%` 面不回退。
+#[test]
+fn d394_float_floordiv_a64() {
+    let vm = |src: &str| -> String {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let mut out = vec![];
+        tansnow::vm::run(&fp, &mut out).unwrap_or_else(|d| panic!("VM: {d}"));
+        out.join("\n")
+    };
+    let src = "文本：1.0 // 0.1
+文本：-1.0 // 0.1
+文本：1.0 // (0 - 0.1)
+文本：(0 - 1.0) // (0 - 0.1)
+文本：4.2 // 0.1
+文本：0.7 // 0.1
+文本：0.3 // 0.1
+文本：7.5 // 2.0
+文本：(0 - 7.5) // 2.0
+文本：7.5 // (0 - 2.0)
+文本：(0 - 7.5) // (0 - 2.0)
+文本：5e-324 // 5e-324
+文本：1e-323 // 5e-324
+文本：-1e-300 // 1e-308
+文本：1e308 // 1e300
+文本：7 // 2.0
+文本：7.5 // 2";
+    let want = "9\n-10\n-10\n9\n41\n6\n2\n3\n-4\n-4\n3\n1\n2\n-100000001\n99999999\n3\n3";
+    assert_eq!(vm(src), want, "VM 基线（Python 对拍值）");
+    let (emu_out, code) = sel_run(src);
+    assert_eq!(code, 0, "{src} 选择器出口码");
+    assert_eq!(emu_out, format!("{want}\n").as_bytes(), "{src} 两架构 stdout 逐字对拍");
+    for src in [
+        "名 y = 1.0
+y //= 0.1
+文本：y
+名 w = -7.5
+w //= 2.0
+文本：w",
+        "名 a = 100000000000000000000
+文本：a // 1.5
+文本：1.5 // a
+文本：1e20 // a
+文本：(0 - a) // 1.5
+文本：a % 1.5",
+        "文本：1e16 // 3.0
+文本：(0 - 1e16) // 3.0
+文本：2.2250738585072014e-308 // 1e-310
+文本：1e308 // 1e308
+文本：123.456 // 7.89
+文本：(0 - 123.456) // 7.89
+文本：1e-300 // 3.0",
+        "文本：(0 - 7.5) % 2.0
+文本：7.5 % (0 - 2.0)
+文本：1e-323 % 5e-324
+文本：7e-310 % 2e-310",
+    ] {
+        let want = format!("{}\n", vm(src));
+        let (emu_out, code) = sel_run(src);
+        assert_eq!(code, 0, "{src} 选择器出口码");
+        assert_eq!(emu_out, want.as_bytes(), "{src} 两架构 stdout 逐字对拍");
+    }
+    // 商上溢：inf 哨（VM chk 同构）
+    let (out, code) = sel_run("文本：1.0 // 5e-324");
+    assert_eq!(code, 127, "{:?} {}", code, String::from_utf8_lossy(&out));
+    assert!(String::from_utf8_lossy(&out).contains("浮点结果溢出"));
+}
+
+/// D395：整数真除按精确商半偶舍入——A64 bg_big_bitlen／bg_big_shl／bg_div_exact＋算术
+/// FP 路接线（双方 INT/BIG → bg_div_exact；双方 INT 且 |值| ≤ 2^53 → scvtf＋fdiv 快路）。
+/// 选择器 emu 输出对 VM 逐字；VM 侧先对 CPython `int / int` 对拍值钉一遍（独立数据面；
+/// x86 侧同锚见 phase4_native::d395_int_true_div_native）。BIG 一律走计算值。
+#[test]
+fn d395_int_true_div_a64() {
+    let vm = |src: &str| -> String {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let mut out = vec![];
+        tansnow::vm::run(&fp, &mut out).unwrap_or_else(|d| panic!("VM: {d}"));
+        out.join("\n")
+    };
+    let src = "名 p = 2 ^ 1100
+名 q = 2 ^ 1074
+名 big = 12345678901234567890123456789
+名 x = 9007199254740993
+x /= 3
+文本：9007199254740993 / 3 == 3002399751580331
+文本：7 / 3 == 2.3333333333333335
+文本：9007199254740993 / 1 == 9007199254740992
+文本：9007199254740995 / 1 == 9007199254740996
+文本：p / p == 1
+文本：(2 ^ 60) / (3 * (2 ^ 40)) == 349525.3333333333
+文本：1 / q == 5e-324
+文本：3 / (2 * q) == 1e-323
+文本：5 / (2 * q) == 1e-323
+文本：7 / (2 * q) == 2e-323
+文本：1 / (2 * q) == 0
+文本：(0 - 1) / q == -5e-324
+文本：0 / (0 - 5) == 0
+文本：(0 - 1) / 3 == (0 - 1.0) / 3
+文本：3 / 18446744073709551616 == 1.6263032587282567e-19
+文本：(0 - 9223372036854775807) / 3 == -3.0744573456182584e18
+文本：big / 7 == 1.7636684144620812e27
+文本：x == 3002399751580331
+文本：9007199254740993 / 3.0 == 3002399751580330.5
+文本：9223372036854775807 / 9007199254740992 == 1024
+文本：(2 ^ 53 + 1) / 3 == 3002399751580331
+文本：18446744073709551617 / 3 == 6.148914691236517e18
+文本：18446744073709551617 / 6 == 3.0744573456182584e18
+文本：9007199254740993 / 2 == 4503599627370496
+文本：(2 ^ 60) / (2 ^ 40) == 1048576
+文本：(2 ^ 60) / 1 == 1152921504606846976";
+    // 次正规域的几次除法 operand 达千位——bg_mag_divmod 是逐位移位减法机，
+    // 每次约数十万条指令；sel_run 的 100 万燃料不够整段跑完（表现像「死循环」）
+    let sel_run_fuel = |src: &str| -> (Vec<u8>, i64) {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let img = compile_a64(&fp).expect("选择器编译");
+        run_kernel(img, &[], 32_000_000)
+    };
+    let n_true = 26;
+    let want = vec!["true"; n_true].join("\n");
+    assert_eq!(vm(src), want, "VM 基线（CPython 对拍值）");
+    let (emu_out, code) = sel_run_fuel(src);
+    assert_eq!(code, 0, "{:?} {}", code, String::from_utf8_lossy(&emu_out));
+    assert_eq!(emu_out, format!("{want}\n").as_bytes(), "两架构 stdout 逐字对拍");
+    // —— 对拍面：BIG×INT／INT×BIG／负 BIG／2^63 界／除数 BIG 的慢路径 ——
+    for src in [
+        "名 b = 2 ^ 70
+文本：b / 3 == 3.935305402391371e20
+文本：3 / b == 2.541098841762901e-21
+文本：(0 - b) / 7 == -1.6865594581677303e20
+文本：b / 9007199254740993 == 131071.99999999999
+文本：9007199254740993 / b == 7.62939453125e-06
+名 c = 2 ^ 63
+文本：c / c == 1
+文本：c / 3 == 3.0744573456182584e18
+文本：(0 - c) / 3 == -3.0744573456182584e18
+文本：c / 18446744073709551617 == 0.5
+文本：1 / (2 ^ 53) == 1.1102230246251565e-16
+文本：(0 - 9007199254740993) / 2 == -4503599627370496.0
+文本：9007199254740992 / 9007199254740992 == 1",
+        "名 d = 2 ^ 63
+文本：(0 - d) / 7 == -1.3176245766935393e18
+名 e = 18446744073709551617
+文本：e / 18446744073709551616 == 1.0
+文本：18446744073709551616 / e == 1.0
+文本：e / 3 == 6.148914691236517e18
+文本：1 / e == 5.421010862427522e-20",
+    ] {
+        let v = vm(src);
+        assert!(
+            v.lines().all(|l| l == "true"),
+            "{src} VM 对拍面应全真：{v:?}"
+        );
+        let want = format!("{v}\n");
+        let (emu_out, code) = sel_run_fuel(src);
+        assert_eq!(code, 0, "{src} 选择器出口码");
+        assert_eq!(emu_out, want.as_bytes(), "{src} 两架构 stdout 逐字对拍");
+    }
+    // 上溢（恰 2^1024 与舍入进位同判）：inf 哨
+    let (out, code) = sel_run_fuel("文本：(2 ^ 1100) / (2 ^ 76)");
+    assert_eq!(code, 127, "{:?} {}", code, String::from_utf8_lossy(&out));
+    assert!(String::from_utf8_lossy(&out).contains("浮点结果溢出"));
+    let (out, code) = sel_run_fuel("文本：((2 ^ 1024) - 1) / 1");
+    assert_eq!(code, 127, "{:?} {}", code, String::from_utf8_lossy(&out));
+}
+
 /// D254 幕三·甲 die 面（A64 最小 die 形＝文案＋换行——x86 die_hard 尾〔装码/行号/
 /// 调用栈〕＝挂账批；文案本体单源逐字）
 #[test]
@@ -8223,9 +8474,45 @@ fn d257_sel_mirror_parity() {
 文本：a % 1e20
 文本：1e20 // a
 文本：1e300 % 1e-300",
+        // ⑦D393–D395：数值语义精确化的新例程接线——负指数乘方（Float/INT 底、BIG 指数
+        //   经 pw_expbig、^= 复合）、浮点 //（bg_floordiv→bg_fmod_raw＋bg_flt_floor）、
+        //   整数真除（INT×INT 快路｜bg_div_exact 慢路：BIG×INT/INT×BIG）——选择器库
+        //   新增例程与调用点两侧逐字节对拍（任一端漏改即漂移红）＋模拟器实跑对 VM。
+        "名 b = 2.0
+b ^= -3
+名 t = 2 ^ 63
+文本：2.0 ^ -1074 == 5e-324
+文本：2 ^ -3 == 0.125
+文本：b == 0.125
+文本：2.0 ^ (0 - t) == 0
+文本：-2.0 ^ -1073 == -1e-323
+文本：1.0 // 0.1 == 9
+文本：-7.5 // 2.0 == -4
+文本：4.2 // 0.1 == 41
+文本：-1.5 // 2.5 == -1
+文本：9007199254740993 / 3 == 3002399751580331
+文本：7 / 3 == 2.3333333333333335
+名 a = 2 ^ 70
+名 c = 18446744073709551617
+文本：a / c == 64
+文本：c / a == 0.015625
+文本：3 / a == 2.541098841762901e-21
+文本：a / 3 == 3.935305402391371e20
+文本：(0 - a) / 7 == -1.6865594581677303e20
+文本：9007199254740993 / 3.0 == 3002399751580330.5",
     ];
     for (ci, src) in cases.iter().enumerate() {
         run_mirror_case(&format!("sel_c{}", ci), src);
+    }
+    // 第 ⑦ 案 VM 侧应全真（对拍面字面量＝CPython 精确值——防「两端同错仍逐字一致」）
+    {
+        let last = cases.last().unwrap();
+        let lexed = tansnow::lexer::lex(last).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let mut out = vec![];
+        tansnow::vm::run(&fp, &mut out).unwrap_or_else(|d| panic!("VM: {d}"));
+        assert!(out.iter().all(|l| l == "true"), "第 ⑦ 案 VM 应全真：{out:?}");
     }
     // ④D257-1 大帧案：巨型数组字面量（3,000 元素——慢路径全开：IP0 两段访存＋两段 ADD
     //   槽址＋两段 sub 序言）——tsnow a64槽读/槽写/槽址/减栈 四辅助 vs Rust Sel 四辅助

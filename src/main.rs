@@ -3,11 +3,14 @@ use tansnow::contracts;
 use tansnow::{interp::Interp, lexer, lint, parser, token::Tok};
 
 /// 源文件读取唯一出口（D030 源文件卫生）：检测到 GBK 等非 UTF-8 → 中文诊断
-/// 「文件不是 UTF-8，请转存 UTF-8 后重试」（曾直透 std 英文 io 错误——七处入口同违诺）
+/// 「文件不是 UTF-8，请转存 UTF-8 后重试」（曾直透 std 英文 io 错误——七处入口同违诺）。
+/// 读出即剥文件头 BOM（`lexer::strip_bom` 单源）：词法器计列的基准文本与 CLI 手里的
+/// `src` 由此同一——caret、`--修复` 跨度、`--doc` 抽取都按这份文本回套列号。要把
+/// 源码原样写回的出口（`--修复`）按 `file_has_bom` 把 BOM 补回。
 fn read_src(path: &str) -> String {
     match std::fs::read(path) {
         Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(s) => s,
+            Ok(s) => lexer::strip_bom(&s).to_string(),
             Err(_) => {
                 eprintln!("文件不是 UTF-8，请转存 UTF-8 后重试");
                 std::process::exit(1);
@@ -21,6 +24,13 @@ fn read_src(path: &str) -> String {
             std::process::exit(1);
         }
     }
+}
+
+/// 文件头 UTF-8 BOM 探测（只看头三字节；D30 只认文件头一个）。
+fn file_has_bom(path: &str) -> bool {
+    std::fs::read(path)
+        .map(|b| b.starts_with(&[0xEF, 0xBB, 0xBF]))
+        .unwrap_or(false)
 }
 
 fn main() {
@@ -975,6 +985,9 @@ fn scan_baseline_files(
         let bytes = std::fs::read(f).map_err(|_| format!("{verb}：读取文件失败：{sp}"))?;
         let src =
             String::from_utf8(bytes).map_err(|_| format!("{verb}：文件不是 UTF-8：{sp}"))?;
+        // 与 read_src 同律：剥文件头 BOM 后再按行定位（lint 的行内定位与键的行文本
+        // 都以词法器的基准文本为准）
+        let src = tansnow::lexer::strip_bom(&src).to_string();
         let (lexed, lds) = lexer::lex_in_tolerant(&src, &sp);
         apply_auto_contracts(&sp);
         let (stmts, tds, mwarns) =
@@ -1196,6 +1209,9 @@ fn check_file(path: &str, json: bool, strict: bool, config_override: Option<&str
 /// （cargo fix 验证后保留、失败回滚的更保守同判）；修复后再报剩余诊断并按 `--严` 定出口。
 fn fix_file(path: &str, preview: bool, json: bool, strict: bool, config_override: Option<&str>) {
     let lint_cfg = load_lint_cfg(path, config_override);
+    // 读源出口已剥 BOM（列号同源）；写回时按原文件的形态补回——一次修复不改用户的
+    // 文件形态（房规 53 编码保真）。
+    let had_bom = file_has_bom(path);
     let src = read_src(path);
     let (lexed, lds) = lexer::lex_in_tolerant(&src, path);
     apply_auto_contracts(path);
@@ -1265,7 +1281,12 @@ fn fix_file(path: &str, preview: bool, json: bool, strict: bool, config_override
         std::process::exit(1);
     }
     // 写回走「同目录独占临时件→原子改名」（房规 53）：写入中途崩溃不截断源文件。
-    if lint::write_atomic(std::path::Path::new(path), fixed.as_bytes()).is_err() {
+    let mut out: Vec<u8> = Vec::with_capacity(fixed.len() + 3);
+    if had_bom {
+        out.extend_from_slice("\u{FEFF}".as_bytes());
+    }
+    out.extend_from_slice(fixed.as_bytes());
+    if lint::write_atomic(std::path::Path::new(path), &out).is_err() {
         eprintln!("写回文件失败：{}", path);
         std::process::exit(1);
     }

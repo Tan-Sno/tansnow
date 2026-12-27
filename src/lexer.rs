@@ -445,8 +445,8 @@ fn collect_top_names(toks: &[Tok], lines: &[usize]) -> Vec<String> {
     out
 }
 
-// 冒号家族：文本 / 注释 / 错（D052）
-fn colon_family(s: &str) -> Option<&'static str> {
+// 冒号家族：文本 / 注释 / 错（D052）——`--doc` 的注释行识别同源（doc::comment_rest）
+pub(crate) fn colon_family(s: &str) -> Option<&'static str> {
     match s {
         "文本" | "text" => Some("文本"),
         "注释" | "comment" => Some("注释"),
@@ -518,9 +518,18 @@ pub fn lex(src: &str) -> Res<Lexed> {
     lex_inner(src, None)
 }
 
+/// 源文件头 UTF-8 BOM 剥离（D030——只剥文件头一个）：词法器与 CLI 读源出口的
+/// **单一事实源**。词法器剥 BOM 后才计列，故凡按列号回套源码文本的消费者（诊断
+/// caret、`--修复` 的跨度换算、`--doc` 抽取、lint 的行内定位）都必须拿剥过 BOM 的
+/// 同一份文本——曾：CLI 把带 BOM 的原文交给它们，第 1 行整体错位（caret 左移一格、
+/// 修复定位右移一格、首行例块被静默跳过）。
+pub fn strip_bom(s: &str) -> &str {
+    s.strip_prefix('\u{FEFF}').unwrap_or(s)
+}
+
 fn lex_inner(src: &str, path: Option<String>) -> Res<Lexed> {
     // 源文件卫生（D030/D047）：BOM 剥离、CRLF/CR → LF
-    let s = src.strip_prefix('\u{FEFF}').unwrap_or(src);
+    let s = strip_bom(src);
     let raw: Vec<char> = s.chars().collect();
     let mut cleaned: Vec<char> = Vec::with_capacity(raw.len());
     let mut i = 0;
@@ -1309,7 +1318,7 @@ impl Lexer {
         // D030-bis（2026-11-04）：库文件同规剥 BOM——主入口 lex_inner 静默剥离
         // （X12），库路径曾漏对称：U+FEFF 落到 read_punct「未知的符号」die。
         // BOM 高发场景（Windows 记事本默认）正是 D030 的原始动机。仅剥文件头一个。
-        let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+        let text = strip_bom(&text);
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         // 同一 Lexer 换源现场：toks/lines/warns/lib_seen 天然共享拼接
         let saved_src = std::mem::replace(&mut self.src, text.chars().collect());
@@ -1634,7 +1643,7 @@ pub fn lex_in_tolerant(src: &str, path: &str) -> (Lexed, Vec<Diag>) {
 
 /// D098：词法层规范化 `.` 与 `..`（Python normpath 同构）——字面不同但语义
 /// 相同的路径共享去重与循环判定；符号链接不参与（纯词法处理，文档明示）。
-fn norm_lexical(p: &std::path::Path) -> String {
+pub(crate) fn norm_lexical(p: &std::path::Path) -> String {
     let absolute = p.is_absolute();
     let mut norm = std::path::PathBuf::new();
     for comp in p.components() {
@@ -1654,7 +1663,7 @@ fn norm_lexical(p: &std::path::Path) -> String {
 /// D199：解析 `TANSNOW_LIB`（声明环）。整值为空＝无声明项（等价未设）；
 /// 空项/相对项/非 UTF-8 显式 die（不继承 PATH「空项＝cwd」与「相对项随 cwd」
 /// 两条遗留——搜索路径必须可复现）。分隔符随平台：POSIX `:`／Windows `;`。
-fn lib_search_dirs(line: usize) -> Res<Vec<std::path::PathBuf>> {
+pub(crate) fn lib_search_dirs(line: usize) -> Res<Vec<std::path::PathBuf>> {
     let raw = match std::env::var("TANSNOW_LIB") {
         Ok(v) => v,
         Err(std::env::VarError::NotPresent) => return Ok(Vec::new()),

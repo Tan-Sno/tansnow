@@ -1029,6 +1029,9 @@ fn bootstrap_compiler_twin() {
     // ＋超域 die 面——镜像主导第二次应用的 IR 对拍钉）
     assert_compiler_twin("自举/测设/片9码.tsnow");
     assert_compiler_twin("自举/测设/片10码.tsnow");
+    // 片 11（2026-12-26 D393–D395）：数值语义精确化形状（负指数乘方各入口＋浮点
+    // // 与 % 符号矩阵＋整数真除三形——运行时新例程的选择器接线 IR 对拍钉）
+    assert_compiler_twin("自举/测设/片11码.tsnow");
     // 片 3 正式验收：片A.tsnow（缺省参引用前参/柯里三层闭包/空体/调链）＋片3.tsnow（首参组缺省/上值链）
     assert_compiler_twin("自举/测设/片A.tsnow");
     assert_compiler_twin("自举/测设/片3.tsnow");
@@ -1692,6 +1695,7 @@ fn bootstrap_native_image_twin() {
     assert_image_twin("自举/测设/片8码.tsnow");
     assert_image_twin("自举/测设/片9码.tsnow");
     assert_image_twin("自举/测设/片10码.tsnow");
+    assert_image_twin("自举/测设/片11码.tsnow"); // D393–D395：负指数乘方/浮点整除/真除的镜像臂
     assert_image_twin("自举/词法器.tsnow");
 }
 
@@ -1754,6 +1758,7 @@ fn bootstrap_code_twin_slice0() {
     // 片 9（2026-11-17 D230）：复合赋值位族形状（四记号＋下标复合＋超域 die 面）
     assert_code_twin("自举/测设/片9码.tsnow");
     assert_code_twin("自举/测设/片10码.tsnow");
+    assert_code_twin("自举/测设/片11码.tsnow"); // D393–D395：运行时新例程的产码孪生
 }
 /// 白名单 120 题全量 AST 对拍（S5-4 协议 v2 的真实语料验收）：
 /// 题集程序含各种字面量，是「括号转义/行号前缀」两改动最广的回归面——

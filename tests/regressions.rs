@@ -3657,7 +3657,7 @@ fn doc_count_anchor() {
     let nums = ledger_numbers(&ledger);
     assert_eq!(nums.first().copied(), Some(1), "台账应从 D001 起");
     let max = *nums.last().expect("台账非空");
-    assert_eq!(max, 392, "台账最大决策号——新增决策须同批回对本断言");
+    assert_eq!(max, 395, "台账最大决策号——新增决策须同批回对本断言");
     for n in 1..=max {
         assert!(
             nums.binary_search(&n).is_ok(),
@@ -5550,7 +5550,7 @@ fn d340_law_radar() {
     let entries = d340_ledger_entries(&ledger);
     let nums: Vec<u64> = entries.iter().map(|e| e.0).collect();
     let max = *nums.last().expect("台账非空");
-    assert_eq!(max, 392, "台账上界；新增决策须同批回对本断言");
+    assert_eq!(max, 395, "台账上界；新增决策须同批回对本断言");
     for n in 1..=max {
         assert!(
             nums.binary_search(&n).is_ok(),
@@ -5949,7 +5949,7 @@ fn d342_law_radar_tiers() {
     let entries = d340_ledger_entries(&ledger);
     let nums: Vec<u64> = entries.iter().map(|e| e.0).collect();
     let max = *nums.last().expect("台账非空");
-    assert_eq!(max, 392, "D342 台账上界；新增决策须同批回对本断言");
+    assert_eq!(max, 395, "D342 台账上界；新增决策须同批回对本断言");
 
     let tiku = std::fs::read_to_string(root.join("梦码题集.md")).expect("题集在册");
     let spec_ids = d342_spec_ids(&tiku);
@@ -6054,7 +6054,7 @@ fn d342_law_radar_tiers() {
     std::fs::create_dir_all(root.join("build")).expect("建 build/");
     std::fs::write(root.join("build/法条雷达-分层.txt"), &report)
         .expect("写法条雷达分层报告");
-    assert!(report.contains("总法条：392"), "报告应含总法条数");
+    assert!(report.contains("总法条：395"), "报告应含总法条数");
     assert!(report.contains("gap 真缺：0"), "报告应含零真缺");
     assert!(
         report.contains("declared 显式基线：54"),
@@ -6165,20 +6165,20 @@ fn d343_work_rules_numbering() {
         ("总览", &zonglan),
         ("档案", &doc),
     ] {
-        assert!(text.contains("D001–D392"), "{} 法律上界未回对 D392", name);
+        assert!(text.contains("D001–D395"), "{} 法律上界未回对 D395", name);
     }
     assert!(
-        doc.contains("VERSION`（2.114.0）"),
-        "档案 §十一 VERSION 未回对 2.114.0"
+        doc.contains("VERSION`（2.115.0）"),
+        "档案 §十一 VERSION 未回对 2.115.0"
     );
     assert!(
-        !doc.contains("VERSION`（2.112.0）"),
-        "档案 §十一 仍留旧 VERSION 2.112.0"
+        !doc.contains("VERSION`（2.114.0）"),
+        "档案 §十一 仍留旧 VERSION 2.114.0"
     );
     assert!(doc.contains("983 梦码行"), "档案 §十一 梦码行锚未回对 983");
     assert!(!doc.contains("925 梦码行"), "档案 §十一 仍留旧 925 锚");
 
-    eprintln!("房规编号：60 正号＋47-bis＝61 条（5 号历史空缺，46 续段归位）；活文档上界 D392／VERSION 2.114.0／梦码锚 983");
+    eprintln!("房规编号：60 正号＋47-bis＝61 条（5 号历史空缺，46 续段归位）；活文档上界 D395／VERSION 2.115.0／梦码锚 983");
 }
 
 /// D344：题集↔法条依据链（第一层：前向链＋基线棘轮）。
@@ -14114,6 +14114,31 @@ fn reseed_scripts_in_repo() {
     }
 }
 
+/// 审阅修复批（2026-12-26）：换种单文件保险丝的余量守卫。`round.sh` 的 `ulimit -f` 是
+/// 失控写的盘量上限，同时是合法产物的硬顶——cgen.elf 增长逼近上限时换种会在写盘处
+/// 被斩断，而旧注释仍写「合法最大单件 ~14.2MB」（实际已 17.4MB、余量不足 3MB）。
+/// 守：上限 ≥ 64MiB 且 ≥ 仓库 cgen 种子尺寸的 2 倍——逼近即红，同批抬上限。
+#[test]
+fn reseed_fuse_headroom_over_cgen_seed() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let round =
+        std::fs::read_to_string(root.join("自举/reseed/round.sh")).expect("round.sh 在册");
+    let fuse = round
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("ulimit -f "))
+        .and_then(|n| n.trim().parse::<u64>().ok())
+        .expect("round.sh 须设 ulimit -f 保险丝");
+    let cap = fuse * 512;
+    assert!(cap >= 64 * 1024 * 1024, "保险丝上限 {cap} 字节低于 64MiB");
+    let cgen = std::fs::metadata(root.join("自举/elf/cgen.elf"))
+        .expect("cgen 种子在册")
+        .len();
+    assert!(
+        cgen * 2 <= cap,
+        "cgen.elf {cgen} 字节已逾保险丝上限 {cap} 的一半——同批抬高 ulimit -f"
+    );
+}
+
 /// 2026-12-14 双语库面批（混编清欠）：33 件库每个公开顶层成员（非 `_`）恰一个英文别名。
 /// 三方对账：库内 `名 <英> = <中>` 别名块 ↔ docs/库双语名表.md ↔ 库公开成员全集；
 /// 约束：英文别名小写 snake_case、不占英文关键字、同模块唯一、目标须为公开成员；
@@ -14344,6 +14369,17 @@ fn verify_runner_and_real_gate() {
         "验证入口缺跨宿主路径适配（MSYS cygpath -m／WSL wslpath -m）"
     );
     assert!(sh.contains("TANSNOW_REQUIRE_REAL"), "验证入口须透传真机闸");
+    // 2026-12-27：WSL 调 Windows cargo 时 Linux 环境缺省不跨界（只认 WSLENV 清单）——入口须
+    // 自桥接其按套件导出的两变量，否则真机闸在 WSL 跑道上退回「缺席即跳过」（假绿面）。
+    // 须带 /w 旗标（仅 WSL→Windows 方向）：无旗标则 Windows 侧测试进程再起 wsl.exe 时值倒灌
+    // 回发行版（首版实证：构建配方的种子词法器报「库搜索路径必须是绝对路径（TANSNOW_LIB）：E」）。
+    // 行为闸：phase5_retire::verify_runner_env_crosses_wsl_interop（桩 cargo 真跑入口，正向可见＋反向不倒灌）。
+    assert!(
+        sh.contains("export WSLENV")
+            && sh.contains("for _v in TANSNOW_LIB TANSNOW_REQUIRE_REAL")
+            && sh.contains("$_v/w"),
+        "验证入口缺 WSLENV 桥接（/w 形）：WSL 跑道上 TANSNOW_LIB／TANSNOW_REQUIRE_REAL 到不了 Windows 侧测试进程，或会倒灌回发行版"
+    );
     let common = read("tests/common/mod.rs");
     assert!(common.contains("pub fn require_real"), "common 缺 require_real 真机闸助");
     let real = read("tests/phase4_real.rs");
@@ -20852,6 +20888,165 @@ fn fix_cli_machine_applicable_roundtrip() {
     assert_eq!(std::fs::read_to_string(&clean).unwrap(), after);
 }
 
+/// 源文件头 UTF-8 BOM（D30）与列号同源：词法器剥 BOM 后才计列，CLI 的 `read_src` 曾把
+/// 带 BOM 的原文交给 caret 渲染、`--修复` 的跨度换算与 `--doc` 抽取——第 1 行整体错位
+/// （caret 左移一格、修复定位右移一格后把源码改坏靠重解析拦下、首行例块被静默跳过却报
+/// 「例检：0 例，0 通过」）。修后：读源出口统一剥 BOM、`--修复` 写回时原样保留 BOM。
+/// 同批收 `--doc`（D137）五处：注释四形同收、未闭合例块遇代码行即收束、`库`／`mod`
+/// 整词识别、传递依赖按被引库自身目录递归寻源。
+#[test]
+fn bom_line1_columns_fix_doc_caret() {
+    use std::process::Command;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("build/vm-sandbox/bom_columns");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_tansnow"))
+            .args(args)
+            .current_dir(root)
+            .env("TANSNOW_LIB", root)
+            .output()
+            .expect("启动 CLI 失败")
+    };
+    let err = |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).to_string();
+    let out = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).to_string();
+    let bom = "\u{FEFF}";
+
+    // 1) caret：带 BOM 与不带 BOM 的同一份源，诊断逐字相同；caret 落在出错字符处
+    //    （前缀「名 a」显示宽 4，栏宽「    | 」6 ⇒ ^ 在下标 10）。
+    let plain = "名 a\u{200B}b = 1\n";
+    let f_plain = dir.join("plain.tsnow");
+    let f_bom = dir.join("bom_caret.tsnow");
+    std::fs::write(&f_plain, plain).unwrap();
+    std::fs::write(&f_bom, format!("{bom}{plain}")).unwrap();
+    let a = run(&["--check", f_plain.to_str().unwrap()]);
+    let b = run(&["--check", f_bom.to_str().unwrap()]);
+    assert_eq!(a.status.code(), Some(1));
+    assert_eq!(b.status.code(), Some(1));
+    assert_eq!(err(&a), err(&b), "BOM 文件的诊断应与无 BOM 逐字相同");
+    let eb = err(&b);
+    let caret = eb.lines().nth(2).expect("caret 行");
+    assert_eq!(caret.find('^'), Some(10), "caret 应指在零宽字符处：{caret:?}");
+
+    // 2) --修复：第 1 行的未用参数与第 2 行的未用局部量定位正确、写回保留 BOM、
+    //    修后可运行、二次幂等。
+    let src = dir.join("bom_fix.tsnow");
+    let before = format!("{bom}函数 测试(未用参) {{\n  名 未用 = 1\n  结果 2\n}}\n文本：测试(1)\n");
+    std::fs::write(&src, &before).unwrap();
+    let ps = src.to_str().unwrap();
+    let o = run(&["--修复=预览", ps]);
+    let e = err(&o);
+    assert!(o.status.success() && e.contains("预览：将修复 2 项"), "{e}");
+    assert!(
+        e.contains("「未用参」→「_未用参」") && e.contains("「未用」→「_未用」"),
+        "预览细目应点名正确的旧/新：{e}"
+    );
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), before, "预览不得改文件");
+    let o = run(&["--修复", ps]);
+    assert!(o.status.success(), "正式修复应 exit 0：{}", err(&o));
+    let after = format!("{bom}函数 测试(_未用参) {{\n  名 _未用 = 1\n  结果 2\n}}\n文本：测试(1)\n");
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), after, "修复结果（BOM 保留、定位正确）");
+    let ro = run(&[ps]);
+    assert!(ro.status.success(), "修复后运行失败：{}", err(&ro));
+    assert_eq!(out(&ro), "2\n");
+    let o = run(&["--修复", ps]);
+    assert!(err(&o).contains("无需修复"), "二次修复应幂等：{}", err(&o));
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), after);
+
+    // 3) --doc：首行例块不再被静默跳过（曾报「例检：0 例，0 通过」且 exit 0）。
+    let doc = |name: &str, text: String| -> std::process::Output {
+        let f = dir.join(name);
+        std::fs::write(&f, text).unwrap();
+        run(&["--doc", f.to_str().unwrap()])
+    };
+    let green = |o: &std::process::Output| {
+        assert!(
+            o.status.success() && out(o).contains("例检：1 例，1 通过"),
+            "{}｜{}",
+            out(o),
+            err(o)
+        )
+    };
+    green(&doc(
+        "bom_doc.tsnow",
+        format!("{bom}注释：例：\n注释：文本：1 + 1\n注释：出：\n注释：2\n"),
+    ));
+    // 4) 注释四形同收（英文形态零差别）：comment: 形的例块照跑（曾报「无文档注释」）。
+    green(&doc(
+        "comment_doc.tsnow",
+        "comment: 例：\ncomment: 文本：2 * 3\ncomment: 出:\ncomment: 6\ncomment:\n".to_string(),
+    ));
+    // 5) 例块未闭合即遇代码行：后一处文档不被吞进期望输出，宿名归位。
+    let o = doc(
+        "unclosed_doc.tsnow",
+        "注释：例：\n注释：文本：1 + 1\n注释：出：\n注释：2\n函数 加(a, b) { 结果 a + b }\n注释：求和\n函数 乙() { 结果 0 }\n"
+            .to_string(),
+    );
+    green(&o);
+    let so = out(&o);
+    assert!(so.contains("──（加） 第 1 行") && so.contains("──（乙） 第 6 行"), "{so}");
+    // 6) 行首标识符以 库 开头的例句不误判为导入（曾报「例引库缺失：梨」）。
+    green(&doc(
+        "kucun_doc.tsnow",
+        "注释：例：\n注释：名 库存 = {}\n注释：库存 = {【梨】: 5}\n注释：文本：长度(库存)\n注释：出：\n注释：1\n注释：\n名 库存 = {}\n"
+            .to_string(),
+    ));
+    // 7) 子目录库的裸名传递依赖按库自身目录递归寻源（曾报「例引库缺失（传递依赖）」）。
+    let sub = dir.join("proj/库/sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("A.tsnow"), "库 B = 【B.tsnow】\n函数 甲() { 结果 B.乙() + 1 }\n").unwrap();
+    std::fs::write(sub.join("B.tsnow"), "函数 乙() { 结果 20 }\n").unwrap();
+    green(&doc(
+        "proj/doc.tsnow",
+        "注释：例：\n注释：库 A = 【库/sub/A.tsnow】\n注释：文本：A.甲()\n注释：出：\n注释：21\n".to_string(),
+    ));
+}
+
+/// 契约表（D383 v2）文件头 UTF-8 BOM 与无 BOM 同读：表由 `脱糖 --表` 真生成后前置
+/// BOM，`--契表` 两种形直接执行的输出逐字相同。曾：`load_contract_table` 不剥 BOM——
+/// 首行成 `\u{FEFF}# 契约表 v2`，`trim` 不剥 U+FEFF，头认不出又落进正文，报「缺头」
+/// 并把根因指向「旧表请重生成」。类型对象按 D376 由主程序 `契.立` 绑定。
+#[test]
+fn contract_table_leading_bom_cli() {
+    use std::process::Command;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("build/vm-sandbox/contract_table_bom");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_tansnow"))
+            .args(args)
+            .current_dir(root)
+            .env("TANSNOW_LIB", root)
+            .output()
+            .expect("启动 CLI 失败")
+    };
+    let out = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).to_string();
+    let err = |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).to_string();
+    let xing = dir.join("形.tsnow");
+    std::fs::write(&xing, "类型 形 {\n  圆(半径)\n}\n").unwrap();
+    let prog = dir.join("契约主.tsnow");
+    std::fs::write(
+        &prog,
+        "库 契 = 【库/契约.tsnow】\n名 形 = 契.立(【形】, [[【圆】, 【半径】]])\n函数 面积(s) {\n  匹配 (s) {\n    形.圆(名 r) 则 { 结果 3 * r * r }\n    否则 { 结果 0 }\n  }\n}\n文本：面积(形.圆(2))\n",
+    )
+    .unwrap();
+    let tg = run(&["示例/脱糖.tsnow", "--表", xing.to_str().unwrap()]);
+    assert!(tg.status.success(), "--表 失败：{}", err(&tg));
+    let table = out(&tg);
+    assert!(table.starts_with("# 契约表 v2\n"), "契约表形：{table}");
+    let mut outs: Vec<String> = vec![];
+    for (name, head) in [("表.txt", ""), ("表_bom.txt", "\u{FEFF}")] {
+        let f = dir.join(name);
+        std::fs::write(&f, format!("{head}{table}")).unwrap();
+        let o = run(&["--契表", f.to_str().unwrap(), prog.to_str().unwrap()]);
+        assert!(o.status.success(), "{name} --契表 失败：{}", err(&o));
+        outs.push(out(&o));
+    }
+    assert_eq!(outs, vec!["12\n".to_string(), "12\n".to_string()]);
+}
+
 /// C++/C# 取经批（2026-12-18 之十三）：源内诊断抑制指令。
 /// clang-tidy `NOLINT*` 四作用域＋可选码表 × C# `#pragma warning disable` 窄域纪律；
 /// CLI `--check`/`--诊断=json`/`--严`/`--修复` 共享过滤单源（LSP `diags` 同源）。
@@ -26354,9 +26549,12 @@ fn bilingual_member_dot_and_spaced_comment() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 外审修复批／之三（H8）：`/` 真除走 f64（手册 §3.5/D021 明载超 2^53 丢精度），
-/// `//` 任意精度整除精确——此前只有「原生==VM」对拍、无精确值锚，语义若改为精确商会静默漂移。
+/// 外审修复批／之三（H8）立闸、数值语义精确化换种批（D395）改注补例：`/` 真除
+/// 对整数按**精确商**半偶舍入到最近 f64（曾「两端先各自转 f64 再相除」双舍入，手册明载
+/// 超 2^53 丢精度）；`//` 任意精度整除精确——此前只有「原生==VM」对拍、无精确值锚。
 /// 本闸把当前契约逐字钉死（VM 与树双后端；改语义须新 D 号并同步本锚与手册）。
+/// 前三例的值修前修后相同（分子皆可被 f64 精确表示——旧路恰正确舍入）；末例
+/// `9007199254740993 / 3` 是旧双舍入的错值案（旧得 3002399751580330.5）。
 #[test]
 fn division_true_float_pin() {
     use std::process::Command;
@@ -26367,10 +26565,10 @@ fn division_true_float_pin() {
     let script = dir.join("div.tsnow");
     std::fs::write(
         &script,
-        "文本：(2 ^ 60 + 1) / 1\n文本：(2 ^ 60 + 1) // 1\n文本：(2 ^ 80) / 3\n文本：(2 ^ 80) // 3\n文本：1 / 3\n文本：(0 - 7) / 2\n文本：(0 - 7) // 2\n",
+        "文本：(2 ^ 60 + 1) / 1\n文本：(2 ^ 60 + 1) // 1\n文本：(2 ^ 80) / 3\n文本：(2 ^ 80) // 3\n文本：1 / 3\n文本：(0 - 7) / 2\n文本：(0 - 7) // 2\n文本：9007199254740993 / 3\n",
     )
     .unwrap();
-    let want = "1152921504606847000\n1152921504606846977\n402975273204876400000000\n402975273204876391568725\n0.3333333333333333\n-3.5\n-4\n";
+    let want = "1152921504606847000\n1152921504606846977\n402975273204876400000000\n402975273204876391568725\n0.3333333333333333\n-3.5\n-4\n3002399751580331\n";
     for tree in [false, true] {
         let mut c = Command::new(env!("CARGO_BIN_EXE_tansnow"));
         if tree {

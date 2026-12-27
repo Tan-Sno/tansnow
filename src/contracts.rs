@@ -262,7 +262,10 @@ fn parse_table_body(body: &str) -> Result<Vec<parser::ContractType>, String> {
 }
 
 pub fn load_contract_table(path: &str) -> Result<Vec<parser::ContractType>, String> {
-    let src = read_utf8(path)?;
+    // 文件头 UTF-8 BOM 剥一个（与 `.tansnowlint`／lint 基线同口径）：记事本保存的表首行
+    // 曾成 `\u{FEFF}# 契约表 v2`——`trim` 不剥 U+FEFF，头既认不出又落进正文，报「缺头」
+    // 并把根因指向「旧表请重生成」
+    let src = lexer::strip_bom(&read_utf8(path)?).to_string();
     let mut version = false;
     let mut summary: Option<String> = None;
     let mut body_lines: Vec<String> = Vec::new();
@@ -327,4 +330,46 @@ pub fn load_contract_specs(paths: &[std::path::PathBuf]) -> Result<Vec<parser::C
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 契约表 v2 夹具：头＋摘要＋正文（摘要＝正文各行以 `\n` 连接后的 SHA-256——
+    /// 与 `脱糖 --表` 同律）；`bom` 决定是否带文件头 UTF-8 BOM。
+    fn table_text(bom: bool) -> String {
+        let body = "形|圆|1|半径|0\n形|方|2|边,高|0";
+        let head = if bom { "\u{FEFF}" } else { "" };
+        format!(
+            "{head}# 契约表 v2\n# 源：形.tsnow 0000\n# 表摘要：{}\n{body}\n",
+            sha256_hex(body.as_bytes())
+        )
+    }
+
+    fn check(txt: &str) -> Result<Vec<parser::ContractType>, String> {
+        let dir = std::env::temp_dir().join(format!("tansnow-contract-table-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("表.txt");
+        std::fs::write(&p, txt).unwrap();
+        let r = load_contract_table(&p.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&dir);
+        r
+    }
+
+    /// 文件头 UTF-8 BOM 与无 BOM 同读；BOM 不是放行闸——正文变一字节、或中段混入 BOM
+    /// 皆按摘要不符拒用。
+    #[test]
+    fn contract_table_strips_leading_bom() {
+        for bom in [false, true] {
+            let ts = check(&table_text(bom)).unwrap_or_else(|e| panic!("bom={bom}：{e}"));
+            assert_eq!(ts.len(), 1, "同型两构造归一个类型");
+            assert_eq!(ts[0].name, "形");
+            assert_eq!(ts[0].ctors.len(), 2);
+        }
+        let bad = table_text(false).replace("半径", "半经");
+        assert!(check(&bad).unwrap_err().contains("表摘要不符"));
+        let mid = table_text(false).replace("\n形|方", "\n\u{FEFF}形|方");
+        assert!(check(&mid).unwrap_err().contains("表摘要不符"));
+    }
 }

@@ -2596,6 +2596,66 @@ fn emit_arith_slots(sel: &mut Sel, k: Arith, od: i64, oa: i64, ob: i64, tabs: &R
     //     （D306——VM (Int,Float)/(Float,Int) 臂 big_to_f64 同源，域外 die MSG_TOOF64）；
     //     inf 哨 die MSG_FLTOVF）——
     sel.place(&b_fp);
+    let b_dv = if matches!(k, Arith::Div) {
+        // D395：双方皆整数（INT/BIG）→ bg_div_exact（按精确商半偶舍入）；小整数快路——
+        // 双方 INT 且 |值| ≤ 2^53 时走下方 FP 路（两端可被 f64 精确表示，IEEE 除法即
+        // 正确舍入）。曾恒「先各自转 f64 再相除」（双舍入）：`9007199254740993 / 3`
+        // 得 3002399751580330.5（应 …331）。任一 FLT 或非数走原路（混合整浮 Python
+        // 亦先转浮点；非数由 bg_f64_slot 的 pair 诊断）。
+        let dv_done = sel.site_label("ar_dv");
+        let dv_flt = sel.site_label("ar_dvflt");
+        let dv_ex = sel.site_label("ar_dvex");
+        let a_small = sel.site_label("ar_dva");
+        let a_pos = sel.site_label("ar_dvap");
+        let b_pos = sel.site_label("ar_dvbp");
+        sel.ldr_sp(R64::X9, oa); // a tag（栈槽为唯一事实源）
+        sel.ldr_sp(R64::X10, ob); // b tag
+        let chk_b = sel.site_label("ar_dvb");
+        let b_small = sel.site_label("ar_dvi");
+        sel.words.push(e::cmp_imm64(R64::X9, TAG_INT as u16));
+        sel.bcond(C64::Eq, &a_small);
+        sel.words.push(e::cmp_imm64(R64::X9, TAG_BIG as u16));
+        sel.bcond(C64::Ne, &dv_flt); // a 非整数 → 原路
+        sel.b(&chk_b); // a=BIG → 再判 b
+        sel.place(&a_small);
+        sel.words.push(e::cmp_imm64(R64::X10, TAG_INT as u16));
+        sel.bcond(C64::Eq, &b_small); // 双方 INT → 小整数判定
+        sel.place(&chk_b);
+        sel.words.push(e::cmp_imm64(R64::X10, TAG_INT as u16));
+        sel.bcond(C64::Eq, &dv_ex); // b=INT → 精确路
+        sel.words.push(e::cmp_imm64(R64::X10, TAG_BIG as u16));
+        sel.bcond(C64::Ne, &dv_flt); // b 非整数 → 原路
+        sel.b(&dv_ex); // b=BIG → 精确路
+        sel.place(&b_small);
+        sel.ldr_sp(R64::X11, oa + 8);
+        sel.ldr_sp(R64::X12, ob + 8);
+        sel.words.push(e::cmp_imm64(R64::X11, 0));
+        sel.bcond(C64::Ge, &a_pos);
+        sel.words.push(e::sub_reg64(R64::X11, R64::Zr, R64::X11)); // MIN 幅值回绕成 2^63——恒出快路
+        sel.place(&a_pos);
+        sel.words.push(e::cmp_imm64(R64::X12, 0));
+        sel.bcond(C64::Ge, &b_pos);
+        sel.words.push(e::sub_reg64(R64::X12, R64::Zr, R64::X12));
+        sel.place(&b_pos);
+        flt_cst(sel, R64::X13, (1u64 << 53) + 1);
+        sel.words.push(e::cmp_reg64(R64::X11, R64::X13));
+        sel.bcond(C64::Cs, &dv_ex);
+        sel.words.push(e::cmp_reg64(R64::X12, R64::X13));
+        sel.bcond(C64::Cs, &dv_ex);
+        sel.b(&dv_flt);
+        sel.place(&dv_ex);
+        sel.ldr_sp(R64::X0, oa + 8);
+        sel.words.push(e::mov_reg64(R64::X1, R64::X9));
+        sel.ldr_sp(R64::X2, ob + 8);
+        sel.words.push(e::mov_reg64(R64::X3, R64::X10));
+        sel.bl("bg_div_exact");
+        sel.words.push(e::mov_reg64(R64::X9, R64::X0)); // 位形回
+        sel.b(&dv_done);
+        sel.place(&dv_flt);
+        Some(dv_done)
+    } else {
+        None
+    };
     emit_f64_slot(sel, oa, 0, false, &bpair, "ar_fa");
     emit_f64_slot(sel, ob, 1, true, &bpair, "ar_fb");
     sel.place(&b_fop);
@@ -2606,6 +2666,9 @@ fn emit_arith_slots(sel: &mut Sel, k: Arith, od: i64, oa: i64, ob: i64, tabs: &R
         Arith::Div => sel.words.push(e::fdiv_d(0, 0, 1)),
     }
     sel.words.push(e::fmov_gpr_d(R64::X9, 0)); // 位形回
+    if let Some(dv) = b_dv {
+        sel.place(&dv);
+    }
     // 非有限哨（x86 flt_chk_inf 同律：shl 1＋shr 53 取指数场——±inf 与 NaN 全收；
     // 曾只比 +inf 高半，−inf 漏网）
     sel.words.push(e::lsl64(R64::X11, R64::X9, 1));
@@ -2952,10 +3015,11 @@ fn emit_intdiv_mod_slots(sel: &mut Sel, is_mod: bool, od: i64, oa: i64, ob: i64,
         sel.bl("bg_fmod");
         sel.words.push(e::fmov_d_gpr(0, R64::X0));
     } else {
-        // // → 真除后取 floor（bg_flt_floor）；inf 哨（VM chk——floor(inf)=inf）
-        sel.words.push(e::fdiv_d(0, 0, 1));
+        // // → bg_floordiv（D394：CPython _float_div_mod 同构——fmod→商→floor→半格
+        // 吸附；曾「真除后取 floor」致 1.0 // 0.1 得 10）；inf 哨（VM chk——商上溢）
         sel.words.push(e::fmov_gpr_d(R64::X0, 0));
-        sel.bl("bg_flt_floor");
+        sel.words.push(e::fmov_gpr_d(R64::X1, 1));
+        sel.bl("bg_floordiv");
         sel.words.push(e::fmov_d_gpr(0, R64::X0));
         sel.words.push(e::fmov_gpr_d(R64::X9, 0));
         sel.words.push(e::lsl64(R64::X11, R64::X9, 1));
@@ -4776,6 +4840,57 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.words.push(e::fmov_gpr_d(R64::X0, 1));
     sel.words.push(e::ret());
 
+    // ---- bg_powf_neg(x0=底 f64 位形, x1=指数幅值 u64 ≥ 1) → x0=base^(−e) 位形 ----
+    //      x86 rt_powf_neg 逐条同构（D393）：全幅幂有限 → 1.0/r；上溢 → 看半指数
+    //      h=e>>1：h 次幂也上溢 → 带符零；否则 p=1.0/base^h、p*p/base^(e&1)。
+    //      不递归。底/指数存 x19/x20、p 与 p*p 存 x21/x22——lib_prologue 保全。
+    sel.place("bg_powf_neg");
+    lib_prologue(sel, 144);
+    sel.words.push(e::mov_reg64(R64::X19, R64::X0));
+    sel.words.push(e::mov_reg64(R64::X20, R64::X1));
+    sel.bl("bg_powf_int");
+    sel.words.push(e::lsl64(R64::X9, R64::X0, 1));
+    sel.words.push(e::lsr64(R64::X9, R64::X9, 53));
+    sel.words.push(e::cmp_imm64(R64::X9, 0x7FF));
+    sel.bcond(C64::Eq, "pwn_split");
+    flt_cst(sel, R64::X9, 0x3FF0_0000_0000_0000); // 1.0
+    sel.words.push(e::fmov_d_gpr(1, R64::X9));
+    sel.words.push(e::fmov_d_gpr(0, R64::X0));
+    sel.words.push(e::fdiv_d(0, 1, 0)); // 1.0 / r
+    sel.words.push(e::fmov_gpr_d(R64::X0, 0));
+    sel.b("pwn_ret");
+    sel.place("pwn_split");
+    sel.words.push(e::lsr64(R64::X1, R64::X20, 1)); // h = e>>1
+    sel.words.push(e::mov_reg64(R64::X0, R64::X19));
+    sel.bl("bg_powf_int");
+    sel.words.push(e::lsl64(R64::X9, R64::X0, 1));
+    sel.words.push(e::lsr64(R64::X9, R64::X9, 53));
+    sel.words.push(e::cmp_imm64(R64::X9, 0x7FF));
+    sel.bcond(C64::Eq, "pwn_zero");
+    flt_cst(sel, R64::X9, 0x3FF0_0000_0000_0000); // 1.0
+    sel.words.push(e::fmov_d_gpr(1, R64::X9));
+    sel.words.push(e::fmov_d_gpr(0, R64::X0));
+    sel.words.push(e::fdiv_d(0, 1, 0)); // d0 = p
+    sel.words.push(e::fmov_gpr_d(R64::X21, 0));
+    sel.words.push(e::fmov_d_gpr(1, R64::X21));
+    sel.words.push(e::fmul_d(0, 0, 1)); // d0 = p*p
+    sel.words.push(e::fmov_gpr_d(R64::X22, 0));
+    sel.words.push(e::ubfx64(R64::X1, R64::X20, 0, 1)); // e&1
+    sel.words.push(e::mov_reg64(R64::X0, R64::X19));
+    sel.bl("bg_powf_int"); // x0 = base^(e&1)
+    sel.words.push(e::fmov_d_gpr(1, R64::X22));
+    sel.words.push(e::fmov_d_gpr(0, R64::X0));
+    sel.words.push(e::fdiv_d(0, 1, 0)); // p*p / base^(e&1)
+    sel.words.push(e::fmov_gpr_d(R64::X0, 0));
+    sel.b("pwn_ret");
+    sel.place("pwn_zero");
+    sel.words.push(e::lsr64(R64::X9, R64::X19, 63)); // sign(base)
+    sel.words.push(e::and_reg64(R64::X9, R64::X9, R64::X20)); // × (e&1)
+    sel.words.push(e::lsl64(R64::X9, R64::X9, 63)); // 符号位
+    sel.words.push(e::mov_reg64(R64::X0, R64::X9)); // ±0.0
+    sel.place("pwn_ret");
+    lib_epilogue(sel, 144);
+
     // ---- bg_big_to_f64(x0=BigObj*) → x0=f64 位形 ----
     //      x86 rt_big_to_f64 逐条同构：高 64 位窗（round-to-odd——被弃位非零置
     //      LSB，使二次舍入正确）→ scvtf → ×2^exp；exp>1024 或乘后 inf →
@@ -5203,16 +5318,15 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.place("pw_go");
     sel.words.push(e::mov_reg64(R64::X0, R64::X23));
     sel.words.push(e::mov_reg64(R64::X1, R64::X24));
+    // D393：负指数走 bg_powf_neg（全幅幂上溢时改走半指数）——此前「全幅幂＋倒数」
+    // 把 2^-1074 这类次正规结果静默归零
+    sel.cbnz(R64::X25, "pw_neg");
     sel.bl("bg_powf_int");
     sel.words.push(e::mov_reg64(R64::X26, R64::X0));
-    sel.cbnz(R64::X25, "pw_recip");
     sel.b("pw_chk");
-    sel.place("pw_recip");
-    flt_cst(sel, R64::X9, 0x3FF0_0000_0000_0000);
-    sel.words.push(e::fmov_d_gpr(1, R64::X9));
-    sel.words.push(e::fmov_d_gpr(0, R64::X26));
-    sel.words.push(e::fdiv_d(0, 1, 0));
-    sel.words.push(e::fmov_gpr_d(R64::X26, 0));
+    sel.place("pw_neg");
+    sel.bl("bg_powf_neg");
+    sel.words.push(e::mov_reg64(R64::X26, R64::X0));
     sel.place("pw_chk");
     sel.words.push(e::lsl64(R64::X9, R64::X26, 1));
     sel.words.push(e::lsr64(R64::X9, R64::X9, 53));
@@ -5224,7 +5338,7 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.words.push(e::mov_reg64(R64::X1, R64::X26));
     lib_epilogue(sel, 144);
 
-    // —— 负 INT 指数（底 INT/BIG）：f64 快速幂倒数（x86 负指数臂同构）——
+    // —— 负 INT 指数（底 INT/BIG）：f64 负整数幂（x86 负指数臂同构——D393 bg_powf_neg）——
     sel.place("pw_fltneg");
     sel.words.push(e::sub_reg64(R64::X24, R64::Zr, R64::X22)); // 幅值（MIN→2^63）
     sel.words.push(e::cmp_imm64(R64::X19, TAG_INT as u16));
@@ -5239,9 +5353,9 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.place("pw_fn_go");
     sel.words.push(e::mov_reg64(R64::X0, R64::X23));
     sel.words.push(e::mov_reg64(R64::X1, R64::X24));
-    sel.bl("bg_powf_int");
+    sel.bl("bg_powf_neg");
     sel.words.push(e::mov_reg64(R64::X26, R64::X0));
-    sel.b("pw_recip");
+    sel.b("pw_chk");
 
     // —— 非数对名 die（VM「^ 只能用于数（X 与 Y）」同文）——
     sel.place("pw_pair");
@@ -5264,8 +5378,275 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.place("pw_die_fexp");
     sel.die_msg(tabs, MSG_POW_FEXP);
 
+    // ---- bg_big_bitlen(x0=BigObj*) → x0=有效位数（零值→0；x86 rt_big_bitlen 同构）----
+    //      D395 bg_div_exact 的位长步。叶：踩 x9–x12。
+    sel.place("bg_big_bitlen");
+    sel.words.push(e::ldr64(R64::X9, R64::X0, 8)); // n
+    sel.cbz(R64::X9, "bbl_z");
+    sel.words.push(e::sub_imm64(R64::X9, R64::X9, 1, false));
+    sel.words.push(e::lsl64(R64::X10, R64::X9, 2));
+    sel.words.push(e::add_reg64(R64::X10, R64::X10, R64::X0));
+    sel.words.push(e::ldrw32(R64::X11, R64::X10, 16)); // 顶肢（零扩展——norm 形保证非零）
+    sel.words.push(e::clz64(R64::X11, R64::X11));
+    sel.words.push(e::movz64(R64::X12, 64, 0));
+    sel.words.push(e::sub_reg64(R64::X12, R64::X12, R64::X11)); // 顶肢有效位
+    sel.words.push(e::lsl64(R64::X9, R64::X9, 5)); // (n−1)×32
+    sel.words.push(e::add_reg64(R64::X0, R64::X9, R64::X12));
+    sel.words.push(e::ret());
+    sel.place("bbl_z");
+    sel.words.push(e::movz64(R64::X0, 0, 0));
+    sel.words.push(e::ret());
+
+    // ---- bg_big_shl(x0=BigObj*, x1=位数 k) → x0=新 BigObj*（幅值左移 k 位，sign 照抄，
+    //      norm 形；n==0 或 k==0 → 返回原对象；x86 rt_big_shl 逐条同构）——D395 的定点化
+    //      原语。x19=a、x20=k、x21=n、x22=肢移、x23=位移、x24=bytes、x25=新肢数（保守——
+    //      顶肢为零再削）、x26=obj、x27=i、x28=进位 ----
+    sel.place("bg_big_shl");
+    lib_prologue(sel, 144);
+    sel.words.push(e::mov_reg64(R64::X19, R64::X0)); // a
+    sel.words.push(e::mov_reg64(R64::X20, R64::X1)); // k
+    sel.words.push(e::ldr64(R64::X21, R64::X19, 8)); // n
+    sel.cbz(R64::X21, "bsh_self");
+    sel.cbz(R64::X20, "bsh_self");
+    sel.words.push(e::lsr64(R64::X22, R64::X20, 5)); // 肢移
+    sel.words.push(e::ubfx64(R64::X23, R64::X20, 0, 5)); // 位移
+    sel.words.push(e::add_reg64(R64::X25, R64::X21, R64::X22));
+    sel.words.push(e::add_imm64(R64::X25, R64::X25, 1, false)); // 新肢数（保守）
+    sel.words.push(e::lsl64(R64::X0, R64::X25, 2));
+    sel.bl_rt(tabs.strnew);
+    sel.words.push(e::sub_imm64(R64::X26, R64::X0, 16, false)); // obj＝bytes−16
+    sel.words.push(e::ldr64(R64::X9, R64::X19, 0));
+    sel.words.push(e::str64(R64::X9, R64::X26, 0)); // sign
+    sel.words.push(e::str64(R64::X25, R64::X26, 8)); // n
+    // 低「肢移」个肢清零（x9 计数、写 wzr）
+    sel.words.push(e::movz64(R64::X9, 0, 0));
+    sel.place("bsh_zl");
+    sel.words.push(e::cmp_reg64(R64::X9, R64::X22));
+    sel.bcond(C64::Cs, "bsh_zd");
+    sel.words.push(e::lsl64(R64::X10, R64::X9, 2));
+    sel.words.push(e::add_reg64(R64::X10, R64::X10, R64::X26));
+    sel.words.push(e::strw32(R64::Zr, R64::X10, 16));
+    sel.words.push(e::add_imm64(R64::X9, R64::X9, 1, false));
+    sel.b("bsh_zl");
+    sel.place("bsh_zd");
+    // 主循环：x27=i、x28=进位、x23=位移
+    sel.words.push(e::movz64(R64::X27, 0, 0));
+    sel.words.push(e::movz64(R64::X28, 0, 0));
+    sel.place("bsh_lp");
+    sel.words.push(e::cmp_reg64(R64::X27, R64::X21));
+    sel.bcond(C64::Cs, "bsh_hi");
+    sel.words.push(e::lsl64(R64::X10, R64::X27, 2));
+    sel.words.push(e::add_reg64(R64::X10, R64::X10, R64::X19));
+    sel.words.push(e::ldrw32(R64::X11, R64::X10, 16));
+    sel.words.push(e::lslv64(R64::X12, R64::X11, R64::X23));
+    sel.words.push(e::orr_reg64(R64::X12, R64::X12, R64::X28));
+    sel.words.push(e::add_reg64(R64::X10, R64::X27, R64::X22));
+    sel.words.push(e::lsl64(R64::X10, R64::X10, 2));
+    sel.words.push(e::add_reg64(R64::X10, R64::X10, R64::X26));
+    sel.words.push(e::strw32(R64::X12, R64::X10, 16));
+    sel.words.push(e::lsr64(R64::X28, R64::X12, 32));
+    sel.words.push(e::add_imm64(R64::X27, R64::X27, 1, false));
+    sel.b("bsh_lp");
+    sel.place("bsh_hi");
+    // 顶肢＝末次进位（位移为零时恒零——削肢）
+    sel.words.push(e::add_reg64(R64::X10, R64::X21, R64::X22));
+    sel.words.push(e::lsl64(R64::X10, R64::X10, 2));
+    sel.words.push(e::add_reg64(R64::X10, R64::X10, R64::X26));
+    sel.words.push(e::strw32(R64::X28, R64::X10, 16));
+    sel.cbnz(R64::X28, "bsh_done");
+    sel.words.push(e::sub_imm64(R64::X25, R64::X25, 1, false));
+    sel.words.push(e::str64(R64::X25, R64::X26, 8));
+    sel.place("bsh_done");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X26));
+    sel.b("bsh_ret");
+    sel.place("bsh_self");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X19));
+    sel.place("bsh_ret");
+    lib_epilogue(sel, 144);
+
+    // ---- bg_div_exact(x0=a 载荷, x1=a tag, x2=b 载荷, x3=b tag) → x0=a/b 的 f64 位形 ----
+    //      x86 rt_div_exact 逐条同构（D395；蓝本 CPython long_true_divide 的语义——按
+    //      精确商半偶舍入）：INT 现转 BigObj；A==0 → ±0；e=bitlen(A)−bitlen(B)，
+    //      `A<<max(0,−e) < B<<max(0,e)` 则 e−1；e≥1024 → 浮点结果溢出；e<−1075 → ±0；
+    //      e<−1022（次正规）divmod(A<<1074, B)；e≤52 divmod(A<<(52−e), B)；否则
+    //      divmod(A, B<<(e−52))——商恒落 53 位格点；「2×余数 对 有效除数 D」半偶舍入；
+    //      进位 2^53 → 商 2^52、e+1。负立即数不可编码——`e<−n` 写作 `e+n<0`。
+    //      帧 160：x19/x20=a、x21/x22=b、x23=A、x24=B、x25=e、x26=D、x27=q、x28=比较；
+    //      槽 [sp+96]=号、[sp+104]=次正规旗。B==0 → 除以零（防御）。
+    sel.place("bg_div_exact");
+    lib_prologue(sel, 160);
+    sel.words.push(e::mov_reg64(R64::X19, R64::X0));
+    sel.words.push(e::mov_reg64(R64::X20, R64::X1));
+    sel.words.push(e::mov_reg64(R64::X21, R64::X2));
+    sel.words.push(e::mov_reg64(R64::X22, R64::X3));
+    sel.words.push(e::cmp_imm64(R64::X20, TAG_INT as u16));
+    sel.bcond(C64::Ne, "dx_a_big");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X19));
+    sel.bl("bg_from_i64");
+    sel.words.push(e::mov_reg64(R64::X23, R64::X0)); // A
+    sel.b("dx_b");
+    sel.place("dx_a_big");
+    sel.words.push(e::mov_reg64(R64::X23, R64::X19));
+    sel.place("dx_b");
+    sel.words.push(e::cmp_imm64(R64::X22, TAG_INT as u16));
+    sel.bcond(C64::Ne, "dx_b_big");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X21));
+    sel.bl("bg_from_i64");
+    sel.words.push(e::mov_reg64(R64::X24, R64::X0)); // B
+    sel.b("dx_have");
+    sel.place("dx_b_big");
+    sel.words.push(e::mov_reg64(R64::X24, R64::X21));
+    sel.place("dx_have");
+    // 号 = sign(A) ^ sign(B)
+    sel.words.push(e::ldr64(R64::X9, R64::X23, 0));
+    sel.words.push(e::ldr64(R64::X10, R64::X24, 0));
+    sel.words.push(e::eor_reg64(R64::X9, R64::X9, R64::X10));
+    sel.words.push(e::ubfx64(R64::X9, R64::X9, 0, 1));
+    sel.str_sp(R64::X9, 96);
+    // B==0 → 除以零（防御）
+    sel.words.push(e::ldr64(R64::X9, R64::X24, 8));
+    sel.cbnz(R64::X9, "dx_bn");
+    sel.die_msg(tabs, "原生运行时：除以零");
+    sel.place("dx_bn");
+    // A==0 → ±0
+    sel.words.push(e::ldr64(R64::X9, R64::X23, 8));
+    sel.cbz(R64::X9, "dx_zero");
+    // e = bitlen(A) − bitlen(B)
+    sel.words.push(e::mov_reg64(R64::X0, R64::X23));
+    sel.bl("bg_big_bitlen");
+    sel.words.push(e::mov_reg64(R64::X25, R64::X0));
+    sel.words.push(e::mov_reg64(R64::X0, R64::X24));
+    sel.bl("bg_big_bitlen");
+    sel.words.push(e::sub_reg64(R64::X25, R64::X25, R64::X0));
+    // 定 e：cmp(A<<max(0,−e), B<<max(0,e)) < 0 → e−1
+    sel.words.push(e::cmp_imm64(R64::X25, 0));
+    sel.bcond(C64::Ge, "dx_pos");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X23));
+    sel.words.push(e::sub_reg64(R64::X1, R64::Zr, R64::X25));
+    sel.bl("bg_big_shl"); // x0 = A<<−e
+    sel.words.push(e::mov_reg64(R64::X1, R64::X24));
+    sel.bl("bg_mag_cmp"); // cmp(A<<−e, B)
+    sel.b("dx_cmp");
+    sel.place("dx_pos");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X24));
+    sel.words.push(e::mov_reg64(R64::X1, R64::X25));
+    sel.bl("bg_big_shl");
+    sel.words.push(e::mov_reg64(R64::X1, R64::X0));
+    sel.words.push(e::mov_reg64(R64::X0, R64::X23));
+    sel.bl("bg_mag_cmp");
+    sel.place("dx_cmp");
+    sel.words.push(e::cmp_imm64(R64::X0, 0));
+    sel.bcond(C64::Ge, "dx_e");
+    sel.words.push(e::sub_imm64(R64::X25, R64::X25, 1, false));
+    sel.place("dx_e");
+    sel.words.push(e::cmp_imm64(R64::X25, 1024));
+    sel.bcond(C64::Ge, "dx_ovf");
+    sel.words.push(e::add_imm64(R64::X9, R64::X25, 1075, false)); // e < −1075 ⟺ e+1075 < 0
+    sel.words.push(e::cmp_imm64(R64::X9, 0));
+    sel.bcond(C64::Lt, "dx_zero");
+    sel.str_sp(R64::Zr, 104); // 次正规旗 = 0
+    sel.words.push(e::add_imm64(R64::X9, R64::X25, 1022, false)); // e < −1022 ⟺ e+1022 < 0
+    sel.words.push(e::cmp_imm64(R64::X9, 0));
+    sel.bcond(C64::Lt, "dx_sub");
+    sel.b("dx_norm");
+    // 次正规：X = A<<1074；D = B
+    sel.place("dx_sub");
+    sel.words.push(e::movz64(R64::X9, 1, 0));
+    sel.str_sp(R64::X9, 104);
+    sel.words.push(e::mov_reg64(R64::X0, R64::X23));
+    sel.words.push(e::movz64(R64::X1, 1074, 0));
+    sel.bl("bg_big_shl");
+    sel.words.push(e::mov_reg64(R64::X1, R64::X24));
+    sel.bl("bg_mag_divmod"); // x0=q、x1=r
+    sel.words.push(e::mov_reg64(R64::X26, R64::X24)); // D（x0 仍是 q）
+    sel.b("dx_qr");
+    // 正规：t = 52 − e；t ≥ 0 → divmod(A<<t, B)；t < 0 → divmod(A, B<<(−t))
+    sel.place("dx_norm");
+    sel.words.push(e::movz64(R64::X9, 52, 0));
+    sel.words.push(e::sub_reg64(R64::X9, R64::X9, R64::X25));
+    sel.words.push(e::cmp_imm64(R64::X9, 0));
+    sel.bcond(C64::Lt, "dx_den");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X23));
+    sel.words.push(e::mov_reg64(R64::X1, R64::X9));
+    sel.bl("bg_big_shl");
+    sel.words.push(e::mov_reg64(R64::X1, R64::X24));
+    sel.bl("bg_mag_divmod");
+    sel.words.push(e::mov_reg64(R64::X26, R64::X24)); // D（x0 仍是 q）
+    sel.b("dx_qr");
+    sel.place("dx_den");
+    sel.words.push(e::sub_reg64(R64::X9, R64::Zr, R64::X9));
+    sel.words.push(e::mov_reg64(R64::X0, R64::X24));
+    sel.words.push(e::mov_reg64(R64::X1, R64::X9));
+    sel.bl("bg_big_shl");
+    sel.words.push(e::mov_reg64(R64::X26, R64::X0)); // D = B<<(e−52)
+    sel.words.push(e::mov_reg64(R64::X1, R64::X26));
+    sel.words.push(e::mov_reg64(R64::X0, R64::X23));
+    sel.bl("bg_mag_divmod");
+    sel.place("dx_qr");
+    sel.words.push(e::mov_reg64(R64::X27, R64::X0)); // q
+    // 舍入比较：2r 对 D
+    sel.words.push(e::mov_reg64(R64::X0, R64::X1)); // r
+    sel.words.push(e::movz64(R64::X1, 1, 0));
+    sel.bl("bg_big_shl");
+    sel.words.push(e::mov_reg64(R64::X1, R64::X26));
+    sel.bl("bg_mag_cmp");
+    sel.words.push(e::mov_reg64(R64::X28, R64::X0));
+    // qv = q.limb1:q.limb0（q 至多 53 位——n ≤ 2）
+    sel.words.push(e::ldrw32(R64::X9, R64::X27, 16));
+    sel.words.push(e::ldr64(R64::X10, R64::X27, 8));
+    sel.words.push(e::cmp_imm64(R64::X10, 2));
+    sel.bcond(C64::Cc, "dx_q1");
+    sel.words.push(e::ldrw32(R64::X10, R64::X27, 20));
+    sel.words.push(e::lsl64(R64::X10, R64::X10, 32));
+    sel.words.push(e::orr_reg64(R64::X9, R64::X9, R64::X10));
+    sel.place("dx_q1");
+    // 半偶：2r>D → +1；2r==D → 奇则 +1
+    sel.words.push(e::cmp_imm64(R64::X28, 0));
+    sel.bcond(C64::Lt, "dx_rounded");
+    sel.bcond(C64::Gt, "dx_up");
+    sel.words.push(e::movz64(R64::X11, 1, 0));
+    sel.words.push(e::and_reg64(R64::X10, R64::X9, R64::X11));
+    sel.words.push(e::add_reg64(R64::X9, R64::X9, R64::X10));
+    sel.b("dx_rounded");
+    sel.place("dx_up");
+    sel.words.push(e::add_imm64(R64::X9, R64::X9, 1, false));
+    sel.place("dx_rounded");
+    // 组装：号位
+    sel.ldr_sp(R64::X10, 96);
+    sel.words.push(e::lsl64(R64::X10, R64::X10, 63));
+    sel.ldr_sp(R64::X11, 104);
+    sel.cbz(R64::X11, "dx_nbits");
+    sel.words.push(e::orr_reg64(R64::X0, R64::X10, R64::X9)); // 次正规：号 | qv
+    sel.b("dx_bits");
+    sel.place("dx_nbits");
+    flt_cst(sel, R64::X11, 1u64 << 53);
+    sel.words.push(e::cmp_reg64(R64::X9, R64::X11));
+    sel.bcond(C64::Ne, "dx_nc");
+    flt_cst(sel, R64::X9, 1u64 << 52); // 进位：商 2^52、e+1
+    sel.words.push(e::add_imm64(R64::X25, R64::X25, 1, false));
+    sel.place("dx_nc");
+    sel.words.push(e::cmp_imm64(R64::X25, 1024));
+    sel.bcond(C64::Ge, "dx_ovf");
+    sel.words.push(e::add_imm64(R64::X25, R64::X25, 1023, false));
+    sel.words.push(e::lsl64(R64::X25, R64::X25, 52));
+    sel.words.push(e::orr_reg64(R64::X10, R64::X10, R64::X25));
+    flt_cst(sel, R64::X11, 1u64 << 52);
+    sel.words.push(e::sub_reg64(R64::X9, R64::X9, R64::X11));
+    sel.words.push(e::orr_reg64(R64::X0, R64::X10, R64::X9));
+    sel.place("dx_bits");
+    sel.b("dx_ret");
+    sel.place("dx_zero");
+    sel.ldr_sp(R64::X10, 96);
+    sel.words.push(e::lsl64(R64::X10, R64::X10, 63));
+    sel.words.push(e::mov_reg64(R64::X0, R64::X10));
+    sel.place("dx_ret");
+    lib_epilogue(sel, 160);
+    sel.place("dx_ovf");
+    sel.die_msg(tabs, MSG_FLTOVF);
+
     // ---- bg_flt_floor(x0=f64 位形) → x0=floor 位形 ----
-    //      x86 flt_floor 逐条同构（VM ops::floor_op IntDiv 臂 (x/y).floor()）：
+    //      bg_floordiv 的 floor 步（D394 起不再被选择器直调——x86 侧内联于
+    //      rt_floordiv）；x86 rt_floordiv 的 floor 段逐条同构：
     //      |x|≥2^52 已整直通（含 NaN/inf 无序——保值）；否则 trunc 往返比对——
     //      正/整值取 trunc、负小数取 trunc−1、NaN 保值。叶函数：踩 x9/x10 与 d0/d1/d2。
     sel.place("bg_flt_floor");
@@ -5290,21 +5671,21 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.place("fl_d");
     sel.words.push(e::ret());
 
-    // ---- bg_fmod(x0=x 位形, x1=y 位形) → x0=floored fmod 位形 ----
-    //      逐行蓝本＝fltspec::fmod_floor_spec（x86 rt_fmod 同构）：尾数分解
+    // ---- bg_fmod_raw(x0=x 位形, x1=y 位形) → x0=纯 IEEE fmod 位形（D394 起为
+    //      底层入口——bg_fmod 与 bg_floordiv 共用）----
+    //      逐行蓝本＝fltspec::fmod_bits_spec（x86 rt_fmod_raw 同构）：尾数分解
     //      （次正规左移规范化）→ s=ex−ey；s<0 返 x；R=(hx·2^s) mod hy 走
-    //      「先 hx mod hy，再 s 次倍增-回减」→ 重规范化（e<−1022 走次正规移位）→
-    //      Guido 调整臂（r≠±0 且 sign(r)≠sign(y) → r+y）。
+    //      「先 hx mod hy，再 s 次倍增-回减」→ 重规范化（e<−1022 走次正规移位）。
     //      特形：y=±0→NaN、x=±0→x、x=inf/NaN→NaN、y=±inf→x、y=NaN→NaN。
-    //      叶函数：x0/x1 只读入参（x1 保到调整臂）、x9–x17 草稿、d0/d1 调整臂。
-    sel.place("bg_fmod");
+    //      叶函数：x0/x1 只读入参（x1 保到调用方调整臂）、x9–x17 草稿。
+    sel.place("bg_fmod_raw");
     flt_cst(sel, R64::X16, 0x7FFF_FFFF_FFFF_FFFF);
     // —— 特形一：y=±0 → NaN ——
     sel.words.push(e::and_reg64(R64::X17, R64::X1, R64::X16));
     sel.cbz(R64::X17, "fmod_nan");
     // —— 特形二：x=±0 → 返 x（保号；±0 不入调整臂）——
     sel.words.push(e::and_reg64(R64::X17, R64::X0, R64::X16));
-    sel.cbz(R64::X17, "fmod_adj");
+    sel.cbz(R64::X17, "fmod_out");
     // —— 特形三：x=inf/NaN → NaN ——
     sel.words.push(e::ubfx64(R64::X17, R64::X0, 52, 11)); // ex 场
     sel.words.push(e::cmp_imm64(R64::X17, 0x7FF));
@@ -5315,7 +5696,7 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.bcond(C64::Ne, "fmod_main");
     flt_cst(sel, R64::X16, 0x000F_FFFF_FFFF_FFFF); // MAN
     sel.words.push(e::and_reg64(R64::X17, R64::X1, R64::X16));
-    sel.cbz(R64::X17, "fmod_adj"); // y=±inf：fmod=x（有限 x）
+    sel.cbz(R64::X17, "fmod_out"); // y=±inf：fmod=x（有限 x）
     sel.b("fmod_nan"); // y=NaN
     // —— 主路径：尾数分解 ——
     sel.place("fmod_main");
@@ -5389,7 +5770,7 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.words.push(e::lsl64(R64::X9, R64::X9, 63));
     sel.words.push(e::orr_reg64(R64::X0, R64::X9, R64::X16));
     sel.words.push(e::orr_reg64(R64::X0, R64::X0, R64::X10));
-    sel.b("fmod_adj");
+    sel.b("fmod_out");
     sel.place("fmod_den");
     // 次正规：m = R·2^(ey+1022)（恰可表示 ⇒ 移位无失）
     sel.words.push(e::add_imm64(R64::X17, R64::X13, 1022, false)); // shift
@@ -5403,30 +5784,103 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.place("fmod_db");
     sel.words.push(e::lsl64(R64::X9, R64::X9, 63));
     sel.words.push(e::orr_reg64(R64::X0, R64::X9, R64::X10));
-    sel.b("fmod_adj");
+    sel.b("fmod_out");
     sel.place("fmod_zero");
     sel.words.push(e::lsl64(R64::X9, R64::X9, 63));
     sel.words.push(e::mov_reg64(R64::X0, R64::X9));
-    sel.b("fmod_adj");
+    sel.b("fmod_out");
     sel.place("fmod_lt");
-    sel.b("fmod_adj"); // |x|<|y|：fmod=x（x0 仍是 x 位形）
+    sel.b("fmod_out"); // |x|<|y|：fmod=x（x0 仍是 x 位形）
     sel.place("fmod_nan");
     flt_cst(sel, R64::X0, 0x7FF8_0000_0000_0000); // 安静正 NaN
-    // —— 公共调整臂（ops::floor_op 取余尾）：r≠±0 且 sign(r)≠sign(y) → r+y ——
+    sel.place("fmod_out");
+    sel.words.push(e::ret());
+
+    // ---- bg_fmod(x0=x 位形, x1=y 位形) → x0=floored fmod 位形 ----
+    //      ＝bg_fmod_raw＋公共调整臂（ops::floor_op 取余尾；孪生 fltspec::
+    //      fmod_floor_spec，x86 rt_fmod 同构）：r≠±0 且 sign(r)≠sign(y) → r+y。
+    //      非叶（bl）——lib 序言存 x30；x1 经 raw 只读，调整臂仍取 y。
+    sel.place("bg_fmod");
+    lib_prologue(sel, 96);
+    sel.bl("bg_fmod_raw"); // x0 = fmod(x,y)
     sel.place("fmod_adj");
     flt_cst(sel, R64::X16, 0x7FFF_FFFF_FFFF_FFFF);
     sel.words.push(e::and_reg64(R64::X17, R64::X0, R64::X16));
-    sel.cbz(R64::X17, "fmod_out"); // ±0 不调
+    sel.cbz(R64::X17, "fmod_adj_out"); // ±0 不调
     sel.words.push(e::lsr64(R64::X17, R64::X0, 63));
     sel.words.push(e::lsr64(R64::X15, R64::X1, 63));
     sel.words.push(e::cmp_reg64(R64::X17, R64::X15));
-    sel.bcond(C64::Eq, "fmod_out"); // 同号不调
+    sel.bcond(C64::Eq, "fmod_adj_out"); // 同号不调
     sel.words.push(e::fmov_d_gpr(0, R64::X0));
     sel.words.push(e::fmov_d_gpr(1, R64::X1));
     sel.words.push(e::fadd_d(0, 0, 1));
     sel.words.push(e::fmov_gpr_d(R64::X0, 0));
-    sel.place("fmod_out");
-    sel.words.push(e::ret());
+    sel.place("fmod_adj_out");
+    lib_epilogue(sel, 96);
+
+    // ---- bg_floordiv(x0=x 位形, x1=y 位形) → x0=floor(x/y) 位形 ----
+    //      x86 rt_floordiv 逐条同构（D394；蓝本 CPython _float_div_mod；孪生
+    //      fltspec::floordiv_spec）：m=bg_fmod_raw(x,y)；div=(x−m)/y；m≠±0 且
+    //      sign(m)≠sign(y) → div−=1.0；div≠±0 → bg_flt_floor 后「div−floor > 0.5
+    //      → +1.0」吸附（`1.0 // 0.1`：div=8.999999999999998 → 9；旧 x/y 取整得
+    //      10）；商上溢得 inf——floor(inf)=inf、inf−inf=NaN 不吸附，交调用方 inf 哨；
+    //      div==±0 → 带符零（sign(x) XOR sign(y)）。
+    //      x19=x、x20=y、x21=m、x22=div、x23=floor——lib_prologue 保全。
+    sel.place("bg_floordiv");
+    lib_prologue(sel, 144);
+    sel.words.push(e::mov_reg64(R64::X19, R64::X0));
+    sel.words.push(e::mov_reg64(R64::X20, R64::X1));
+    sel.bl("bg_fmod_raw"); // x0 = m
+    sel.words.push(e::mov_reg64(R64::X21, R64::X0));
+    // d0 = div = (x − m) / y
+    sel.words.push(e::fmov_d_gpr(0, R64::X19));
+    sel.words.push(e::fmov_d_gpr(1, R64::X21));
+    sel.words.push(e::fsub_d(0, 0, 1));
+    sel.words.push(e::fmov_d_gpr(1, R64::X20));
+    sel.words.push(e::fdiv_d(0, 0, 1));
+    // 异号调整：m≠±0 且 sign(m)≠sign(y) → div −= 1.0
+    flt_cst(sel, R64::X9, 0x7FFF_FFFF_FFFF_FFFF);
+    sel.words.push(e::and_reg64(R64::X10, R64::X21, R64::X9));
+    sel.cbz(R64::X10, "fdiv_adj_done"); // m==±0 不调
+    sel.words.push(e::lsr64(R64::X10, R64::X21, 63));
+    sel.words.push(e::lsr64(R64::X11, R64::X20, 63));
+    sel.words.push(e::cmp_reg64(R64::X10, R64::X11));
+    sel.bcond(C64::Eq, "fdiv_adj_done"); // 同号不调
+    flt_cst(sel, R64::X9, 0xBFF0_0000_0000_0000); // −1.0
+    sel.words.push(e::fmov_d_gpr(1, R64::X9));
+    sel.words.push(e::fadd_d(0, 0, 1));
+    sel.place("fdiv_adj_done");
+    sel.words.push(e::fmov_gpr_d(R64::X22, 0)); // div 位形
+    flt_cst(sel, R64::X9, 0x7FFF_FFFF_FFFF_FFFF);
+    sel.words.push(e::and_reg64(R64::X10, R64::X22, R64::X9));
+    sel.cbnz(R64::X10, "fdiv_nonzero");
+    // div==±0 → 带符零
+    sel.words.push(e::eor_reg64(R64::X9, R64::X19, R64::X20));
+    sel.words.push(e::lsr64(R64::X9, R64::X9, 63));
+    sel.words.push(e::lsl64(R64::X9, R64::X9, 63));
+    sel.words.push(e::mov_reg64(R64::X0, R64::X9));
+    sel.b("fdiv_ret");
+    sel.place("fdiv_nonzero");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X22));
+    sel.bl("bg_flt_floor"); // x0 = floor(div)（叶：踩 x9/x10、d0–d2）
+    sel.words.push(e::mov_reg64(R64::X23, R64::X0));
+    // 吸附：div − floor > 0.5 → floor += 1.0
+    sel.words.push(e::fmov_d_gpr(0, R64::X22));
+    sel.words.push(e::fmov_d_gpr(1, R64::X23));
+    sel.words.push(e::fsub_d(0, 0, 1));
+    flt_cst(sel, R64::X9, 0x3FE0_0000_0000_0000); // 0.5
+    sel.words.push(e::fmov_d_gpr(1, R64::X9));
+    sel.words.push(e::fcmp_d(0, 1));
+    sel.bcond(C64::Le, "fdiv_ret"); // ≤0.5 或无序不吸
+    flt_cst(sel, R64::X9, 0x3FF0_0000_0000_0000); // 1.0
+    sel.words.push(e::fmov_d_gpr(1, R64::X9));
+    sel.words.push(e::fmov_d_gpr(0, R64::X23));
+    sel.words.push(e::fadd_d(0, 0, 1));
+    sel.words.push(e::fmov_gpr_d(R64::X23, 0));
+    sel.place("fdiv_ret");
+    sel.words.push(e::mov_reg64(R64::X0, R64::X23));
+    lib_epilogue(sel, 144);
+
 
     A64BigTabs {
         from_i64: sel.base + tab_from_i64,

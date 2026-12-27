@@ -639,6 +639,27 @@ pub fn fmod_floor_spec(x: f64, y: f64) -> u64 {
     }
 }
 
+/// rt_floordiv 全契约＝ops::float_floor_div（D394；蓝本 CPython `_float_div_mod`）：
+/// 原始 fmod 位形 → 商 `(x−m)/y` → 异号 `−1.0` → 非零则 floor＋半格吸附、
+/// 零则取 `x/y` 的符号（机器码同序）。域＝x 有限、y 有限非零（选择器 div0 前置查）。
+pub fn floordiv_spec(x: f64, y: f64) -> u64 {
+    let mb = fmod_bits_spec(x, y);
+    let m = f64::from_bits(mb);
+    let mut div = (x - m) / y;
+    if mb & 0x7FFF_FFFF_FFFF_FFFF != 0 && (mb >> 63) != (y.to_bits() >> 63) {
+        div -= 1.0;
+    }
+    if div.to_bits() & 0x7FFF_FFFF_FFFF_FFFF == 0 {
+        return ((x.to_bits() >> 63) ^ (y.to_bits() >> 63)) << 63;
+    }
+    let fd = div.floor();
+    if div - fd > 0.5 {
+        (fd + 1.0).to_bits()
+    } else {
+        fd.to_bits()
+    }
+}
+
 // —— M9b-3：文转数浮点主机孪生（rt_dec_f64 机器码的逐行蓝本）——
 // 值＝M·10^e（M＝合位十进制尾数，e＝exp−frac）的正确舍入 f64 位形。参照＝
 // Rust parse::<f64>（正确舍入——词法器同式）。算法：e≥0 → N=M·10^e 走 to_f64
@@ -1102,6 +1123,75 @@ mod tests {
                 }
             };
             agree(f64::from_bits(xb), f64::from_bits(yb));
+        }
+    }
+
+    /// D394：floordiv 孪生 vs ops::float_floor_div——靶点＋位形全域随机差分
+    ///（域＝x 有限、y 有限非零；商上溢时两端同为 ±inf 位形）
+    #[test]
+    fn floordiv_twin_matches_ops() {
+        let agree = |x: f64, y: f64| {
+            let got = floordiv_spec(x, y);
+            let want = crate::ops::float_floor_div(x, y).to_bits();
+            assert_eq!(
+                got, want,
+                "floordiv({x:e}, {y:e})：孪生 {got:016x} != ops {want:016x}"
+            );
+        };
+        let edges = [
+            (1.0, 0.1),
+            (-1.0, 0.1),
+            (1.0, -0.1),
+            (-1.0, -0.1),
+            (4.2, 0.1),
+            (7.5, 2.0),
+            (-7.5, 2.0),
+            (7.5, -2.0),
+            (-7.5, -2.0),
+            (0.0, -5.0),
+            (-0.0, 5.0),
+            (5e-324, 5e-324),
+            (1e-323, 5e-324),
+            (-1e-300, 1e-308),
+            (1e308, 1e300),
+            (f64::MAX, 2.0),
+            (f64::MAX, f64::MIN_POSITIVE), // 商上溢
+            (-f64::MAX, f64::MIN_POSITIVE),
+            (f64::MIN_POSITIVE, f64::MAX), // 商下溢 → 零（符号随 x/y）
+            (-f64::MIN_POSITIVE, f64::MAX),
+            (1e-323, 1e-310),
+        ];
+        for (x, y) in edges {
+            agree(x, y);
+        }
+        // —— 随机差分（确定性 LCG；只取有限位形，y 剔 ±0）——
+        let mut s = 0xD394_2026_1226_0001u64;
+        let mut next = || {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            s
+        };
+        let finite = |b: u64| b & 0x7FF0_0000_0000_0000 != 0x7FF0_0000_0000_0000;
+        let mut n = 0;
+        while n < 300_000 {
+            let xb = next();
+            let yb = match next() % 3 {
+                0 => next(),
+                1 => (xb & !0x7FF0_0000_0000_0000) | ((next() & 0x7FF) << 52),
+                _ => {
+                    let d = (next() % 2200) as i64 - 1100;
+                    let e = ((((xb >> 52) & 0x7FF) as i64) + d).clamp(0, 0x7FE) as u64;
+                    (xb & !(0x7FF0_0000_0000_0000 | 0x000F_FFFF_FFFF_FFFF))
+                        | (e << 52)
+                        | (next() & 0x000F_FFFF_FFFF_FFFF)
+                }
+            };
+            if !finite(xb) || !finite(yb) || yb & 0x7FFF_FFFF_FFFF_FFFF == 0 {
+                continue;
+            }
+            agree(f64::from_bits(xb), f64::from_bits(yb));
+            n += 1;
         }
     }
 }

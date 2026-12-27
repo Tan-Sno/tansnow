@@ -17,7 +17,8 @@
 //! Guido 恒等式（截断商 + 异号调整）、Add/Sub/Mul 溢出 → 显式诊断（任意精度 M5）、
 //! 除零/浮点溢出/严格布尔条件（D025）全部显式 die、NaN 比较序 = VM 的
 //! partial_cmp().unwrap_or(Equal)（Le/Ge 真、Lt/Gt 假）、整浮判等精确逐位
-//! （含 VM 的 |y|<2^63 严格守卫）、Flt 的 // 走 floor、Flt 的 % 走 rt_fmod（M9a）、
+//! （含 VM 的 |y|<2^63 严格守卫）、Flt 的 // 走 rt_floordiv（D394，CPython
+//! `_float_div_mod` 同判）、Flt 的 % 走 rt_fmod（M9a）、
 //! 函数判等按同一性（D055）、空（D037）与函数可打印可判空。
 //!
 //! 白名单外的 Ins → 编译期显式诊断（Err），绝不静默错译。
@@ -668,33 +669,6 @@ impl Cgen {
         m.jcc(Cc::Eq, die);
     }
 
-    /// 真除法/整除的除零前置查（VM 序）：div0_chk_val 取代旧 x1 后查形态
-    ///
-    /// xmm0 就地 floor（|x|≥2^52 已整直通；否则 trunc 往返比对——正/整值取 trunc、
-    /// 负小数取 trunc−1、NaN 保值）
-    fn flt_floor(m: &mut Em, tg: &str) {
-        m.e.movq_r_x(R::rax, X::x0);
-        m.e.mov_r_imm64(R::r11, 0x7FFF_FFFF_FFFF_FFFF);
-        m.e.alu_rm_r(AluOp::And, OpRm::Reg(R::rax), R::r11); // |x| 位形
-        m.e.movq_x_r(X::x2, R::rax);
-        m.e.mov_r_imm64(R::r10, 0x4330_0000_0000_0000); // 2^52
-        m.e.movq_x_r(X::x1, R::r10);
-        m.e.ucomisd(X::x2, X::x1);
-        m.jcc(Cc::Ae, &format!("fl_d{}", tg)); // |x|≥2^52：已整
-        m.e.cvttsd2si(R::rax, X::x0);
-        m.e.cvtsi2sd(X::x1, R::rax); // x1 = trunc(x)
-        m.e.ucomisd(X::x0, X::x1);
-        m.jcc(Cc::Par, &format!("fl_d{}", tg)); // NaN 保值
-        m.jcc(Cc::Ae, &format!("fl_t{}", tg)); // x ≥ trunc：floor = trunc
-        m.e.mov_r_imm64(R::r10, 0x3FF0_0000_0000_0000); // 1.0
-        m.e.movq_x_r(X::x2, R::r10);
-        m.e.subsd(X::x1, X::x2); // 负小数：trunc − 1
-        m.label(&format!("fl_t{}", tg));
-        m.e.movq_r_x(R::r10, X::x1);
-        m.e.movq_x_r(X::x0, R::r10); // x0 = 结果
-        m.label(&format!("fl_d{}", tg));
-    }
-
     /// 二元运算发射（语义对齐 ops::arith；dst/a/b 均 tag 偏移，payload = +8）
     fn emit_bin(m: &mut Em, k: BinK, dst: i32, a: i32, b: i32, grow: bool) {
         let u = m.uid(); // 唯一后缀
@@ -752,6 +726,34 @@ impl Cgen {
         if matches!(k, BinK::Div | BinK::IntDiv | BinK::Mod) {
             Self::div0_chk_val(m, a, b, "cg_div0");
         }
+        let dv_done = if k == BinK::Div {
+            // D395：双方皆整数（INT/BIG）→ rt_div_exact（按精确商半偶舍入）。曾恒「先各自
+            // 转 f64 再相除」（双舍入）：`9007199254740993 / 3` 得 3002399751580330.5
+            // （应 …331）、`2^1100 / 2^1100` 先报数值过大。任一 FLT 或非数走原路——混合
+            // 整浮 Python 亦先转浮点；非数由数值化报对名诊断。
+            let t = s("dv_flt");
+            m.e.mov_r(R::rax, lcl(a));
+            m.e.mov_r(R::rcx, lcl(b));
+            m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rax), runtime::TAG_INT as i8);
+            m.jcc(Cc::Eq, &s("dv_ai"));
+            m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rax), runtime::TAG_BIG as i8);
+            m.jcc(Cc::Ne, &t);
+            m.label(&s("dv_ai"));
+            m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rcx), runtime::TAG_INT as i8);
+            m.jcc(Cc::Eq, &s("dv_ex"));
+            m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rcx), runtime::TAG_BIG as i8);
+            m.jcc(Cc::Ne, &t);
+            m.label(&s("dv_ex"));
+            m.e.mov_r(R::rdi, lcl(a + 8));
+            m.e.mov_r(R::rsi, R::rax);
+            m.e.mov_r(R::rdx, lcl(b + 8)); // rcx 仍持 b 的 tag——直接作第 4 参
+            m.call("rt_div_exact");
+            m.jmp(&s("dv_done"));
+            m.label(&t);
+            Some(s("dv_done"))
+        } else {
+            None
+        };
         Self::num_to_xmm(m, a, X::x0, &arith_die, &format!("a{}", u));
         Self::num_to_xmm(m, b, X::x1, &arith_die, &format!("b{}", u));
         match k {
@@ -762,10 +764,16 @@ impl Cgen {
                 m.e.divsd(X::x0, X::x1);
             }
             BinK::IntDiv => {
-                m.e.divsd(X::x0, X::x1);
-                Self::flt_floor(m, &format!("{}", u));
+                // D394：浮点整除走 rt_floordiv（ops::float_floor_div 逐位——蓝本
+                // CPython _float_div_mod；孪生 fltspec::floordiv_spec）。曾内联
+                // divsd＋floor：`1.0 // 0.1` 的 x/y=10.000000000000002 取整得 10
+                // （应 9.0）。
                 // D042 勘误批（2026-10-31）：// 溢出与 / 同判 die（VM chk 同构）——
-                // 曾「VM floor_op 无 chk：inf 原样透过」，inf 的最后一个来源就此封哨
+                // 商上溢时 rt_floordiv 原样出 inf，下方 chk 即哨
+                m.e.movq_r_x(R::rdi, X::x0);
+                m.e.movq_r_x(R::rsi, X::x1);
+                m.call("rt_floordiv");
+                m.e.movq_x_r(X::x0, R::rax);
             }
             BinK::Mod => {
                 // M9a：浮点取余实装——rt_fmod（ops::floor_op 取余臂逐位；
@@ -775,6 +783,9 @@ impl Cgen {
                 m.call("rt_fmod");
                 m.e.movq_x_r(X::x0, R::rax);
             }
+        }
+        if let Some(done) = dv_done {
+            m.label(&done);
         }
         if k != BinK::Mod {
             // VM ops::arith 的 chk：+ − × / 与 // 的浮点结果溢出（inf）显式诊断
@@ -804,14 +815,40 @@ impl Cgen {
                 m.jmp(&s("bn_done"));
             }
             BinK::Div => {
-                // 真除：int/int 亦产 Float（PEP 238）
+                // 真除：int/int 亦产 Float（PEP 238）。D395：|a|、|b| ≤ 2^53 时两端可被 f64
+                // 精确表示，IEEE 除法即正确舍入——内联快路保留；否则 rt_div_exact 按精确
+                // 商舍入（曾先各自转 f64 再相除：双舍入——`9007199254740993 / 3` 得
+                // 3002399751580330.5，应 …331）
                 m.e.mov_r(R::rax, lcl(a + 8));
                 m.e.mov_r(R::rcx, lcl(b + 8));
                 m.e.test_rm_r(OpRm::Reg(R::rcx), R::rcx);
                 m.jcc(Cc::Eq, "cg_div0");
+                m.e.mov_r(R::r10, R::rax);
+                m.e.test_rm_r(OpRm::Reg(R::rax), R::rax);
+                m.jcc(Cc::Ge, &s("dv_ap"));
+                m.e.neg_rm(OpRm::Reg(R::r10)); // MIN 幅值回绕成 2^63——恒出快路
+                m.label(&s("dv_ap"));
+                m.e.mov_r(R::r11, R::rcx);
+                m.e.test_rm_r(OpRm::Reg(R::rcx), R::rcx);
+                m.jcc(Cc::Ge, &s("dv_bp"));
+                m.e.neg_rm(OpRm::Reg(R::r11));
+                m.label(&s("dv_bp"));
+                m.e.mov_r_imm64(R::r9, (1u64 << 53) + 1);
+                m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::r10), R::r9);
+                m.jcc(Cc::Ae, &s("dv_big"));
+                m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::r11), R::r9);
+                m.jcc(Cc::Ae, &s("dv_big"));
                 m.e.cvtsi2sd(X::x0, R::rax);
                 m.e.cvtsi2sd(X::x1, R::rcx);
                 m.e.divsd(X::x0, X::x1);
+                m.jmp(&s("dv_chk"));
+                m.label(&s("dv_big"));
+                m.e.mov_r(R::rdi, R::rax);
+                m.e.mov_r_imm32(R::rsi, runtime::TAG_INT as i32);
+                m.e.mov_r(R::rdx, R::rcx);
+                m.e.mov_r_imm32(R::rcx, runtime::TAG_INT as i32);
+                m.call("rt_div_exact");
+                m.label(&s("dv_chk"));
                 Self::flt_chk_inf(m, "cg_fltovf");
                 m.e.movq_r_x(R::r10, X::x0);
                 m.e.mov_r_imm32(R::r11, runtime::TAG_FLT as i32);
@@ -1033,15 +1070,14 @@ impl Cgen {
         m.e.neg_rm(OpRm::Reg(R::rsi)); // 幅值（i64::MIN → 2^63，已验）
         m.e.mov_r_imm32(R::r8, 1);
         m.label(&s("pwf_go"));
-        m.call("rt_powf_int"); // xmm0 = base^|e|
+        // 负标志先行分流（D393）：正 → rt_powf_int；负 → rt_powf_neg（全幅幂上溢时
+        // 改走半指数——此前「全幅幂＋内联倒数」把 2^-1074 这类次正规结果静默归零）
         m.e.test_rm_r(OpRm::Reg(R::r8), R::r8);
-        m.jcc(Cc::Eq, &s("pwf_st"));
-        // 倒数：1.0 / xmm0
-        m.e.mov_r_imm64(R::rax, 0x3FF0_0000_0000_0000);
-        m.e.movq_x_r(X::x2, R::rax);
-        m.e.divsd(X::x2, X::x0);
-        m.e.movq_r_x(R::rax, X::x2);
-        m.e.movq_x_r(X::x0, R::rax);
+        m.jcc(Cc::Ne, &s("pwf_ng"));
+        m.call("rt_powf_int"); // xmm0 = base^|e|
+        m.jmp(&s("pwf_st"));
+        m.label(&s("pwf_ng"));
+        m.call("rt_powf_neg"); // xmm0 = base^(−|e|)
         m.label(&s("pwf_st"));
         Self::flt_chk_inf(m, "cg_fltovf"); // chk：inf/NaN → 浮点结果溢出（VM 同构）
         m.e.mov_r_imm32(R::r10, runtime::TAG_FLT as i32);

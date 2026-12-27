@@ -8925,3 +8925,217 @@ try { Property.print_report(5) } catch (e, code) { text: e }"#;
         assert_eq!(combined(&t), combined(&v), "{fname}：树/VM");
     }
 }
+
+/// 审阅修复批（2026-12-26）：路径库盘符形作根锚——`规整` 对 `X:／X:/…` 与 POSIX 的 `/`
+/// 同律（`..` 到盘根即止、无尾段得 `X:/`）；`相对` 对异根显式 die，同盘剥盘符后按
+/// POSIX 根同法。曾：`绝对(【E:/a/../..】)` 得 `.`（`..` 把盘符也弹掉）、
+/// `相对(【E:/a】,【F:/b】)` 不 die。树/VM 双后端逐字。
+#[test]
+fn path_drive_letter_is_root_anchor() {
+    let lib = std::fs::read_to_string("库/路径.tsnow").unwrap();
+    let d = std::path::Path::new("build/vm-sandbox/tiku_path_drive");
+    let _ = std::fs::remove_dir_all(d);
+    std::fs::create_dir_all(d).unwrap();
+    std::fs::write(d.join("路径.tsnow"), &lib).unwrap();
+    let main = "库 路径 = 【路径.tsnow】
+文本：路径.规整(【E:/a/../..】)
+文本：路径.规整(【E:】)
+文本：路径.规整(【E:/x/../y】)
+文本：路径.规整(【e:/./x//y/..】)
+文本：路径.绝对(【E:/a/../..】)
+文本：路径.目录(【E:/a/b】)
+文本：路径.拼接([【E:/a/b】, 【../..】])
+文本：路径.相对(【E:/a/b】, 【E:/】)
+文本：路径.相对(【E:/a/b】, 【E:/a/c】)
+文本：路径.相对(【E:/a/b】, 【e:/x】)
+文本：路径.相对(【/a/b】, 【/a/c】)
+文本：路径.相对(【a/b】, 【a/c】)
+文本：路径.规整(【/a/../..】)
+文本：路径.规整(【../a/../../b】)
+尝试 { 路径.相对(【E:/a】, 【F:/b】) } 接住 (e) { 文本：e }
+尝试 { 路径.相对(【/a】, 【E:/b】) } 接住 (e) { 文本：e }
+尝试 { 路径.相对(【E:/a】, 【/b】) } 接住 (e) { 文本：e }
+尝试 { 路径.相对(【E:/a】, 【b】) } 接住 (e) { 文本：e }
+";
+    std::fs::write(d.join("主.tsnow"), main).unwrap();
+    let (t, v) = run_both_path(&d.join("主.tsnow"), "路径盘符根");
+    let want = "E:/
+E:/
+E:/y
+e:/x
+E:/
+E:/a
+E:/
+../..
+../c
+../../x
+../c
+../c
+/
+../../b
+路径 无效：基与目标的根不同
+路径 无效：基与目标的根不同
+路径 无效：基与目标的根不同
+路径 无效：混合绝对与相对";
+    assert_eq!(combined(&t), want, "树意向");
+    assert_eq!(combined(&t), combined(&v), "树/VM");
+}
+
+/// 审阅修复批（2026-12-26）：日期库 `解析` 的 `%F` 速记展开须让开 `%%` 转义——`%%` 是
+/// 字面 `%`，其后一位不得再当指令。曾：`%Y-%%F` 被展成 `%Y-%%Y-%m-%d`，`%%` 后的 `F`
+/// 既被当成指令、又让本缺月日的模式「看起来合格」，误报成列不符；修后按「必须含年与
+/// 月日」如实报缺。树/VM 双后端逐字。
+#[test]
+fn date_parse_percent_escape_before_shorthand() {
+    let lib = std::fs::read_to_string("库/日期.tsnow").unwrap();
+    let d = std::path::Path::new("build/vm-sandbox/tiku_date_escape");
+    let _ = std::fs::remove_dir_all(d);
+    std::fs::create_dir_all(d).unwrap();
+    std::fs::write(d.join("日期.tsnow"), &lib).unwrap();
+    let main = "库 日期 = 【日期.tsnow】
+文本：日期.解析(【%F 2024-01-02】, 【%%F %Y-%m-%d】)
+文本：日期.解析(【2024-01-02】, 【%F】)
+文本：日期.解析(【%2024-01-02】, 【%%%F】)
+文本：日期.解析(【2024-01-02】, 【%Y-%m-%d】)
+尝试 { 日期.解析(【2024-%F】, 【%Y-%%F】) } 接住 (e) { 文本：e }
+尝试 { 日期.解析(【2024-01-02】, 【%Y-%%F】) } 接住 (e) { 文本：e }
+尝试 { 日期.解析(【%F】, 【%%F】) } 接住 (e) { 文本：e }
+";
+    std::fs::write(d.join("主.tsnow"), main).unwrap();
+    let (t, v) = run_both_path(&d.join("主.tsnow"), "日期转义");
+    let want = "[2024, 1, 2]
+[2024, 1, 2]
+[2024, 1, 2]
+[2024, 1, 2]
+日期 无效：解析模式缺少月/日（%m/%d 或 %j）
+日期 无效：第 6 列期望「%」，得到「0」
+日期 无效：解析模式缺少年份（%Y 或 %y）";
+    assert_eq!(combined(&t), want, "树意向");
+    assert_eq!(combined(&t), combined(&v), "树/VM");
+}
+
+/// 审阅修复批（2026-12-26）：INI.编 的「解 读不回的面显式 die」补全——空节名／空键／
+/// 节名·键·值首尾空白／`#` `;` `[` 起头的键／DEFAULT 节皆 die（曾只验换行、分隔符与
+/// 括号：`{【#a】: 1, 【k 】: v}` 能编出来，解回来静默丢数据）。树/VM 双后端逐字。
+#[test]
+fn ini_encode_rejects_non_roundtrippable_input() {
+    let lib = std::fs::read_to_string("库/INI.tsnow").unwrap();
+    let d = std::path::Path::new("build/vm-sandbox/tiku_ini_encode");
+    let _ = std::fs::remove_dir_all(d);
+    std::fs::create_dir_all(d).unwrap();
+    std::fs::write(d.join("INI.tsnow"), &lib).unwrap();
+    let main = "库 INI = 【INI.tsnow】
+名 配 = {【网】: {【址】: 【例.网】, 【k】: 【v】}}
+文本：INI.编(配) == 【[网]\\n址=例.网\\nk=v\\n\\n】
+文本：INI.解(INI.编(配)) == 配
+名 坏表 = [
+  {【】: {【k】: 【v】}},
+  {【 网】: {【k】: 【v】}},
+  {【网 】: {【k】: 【v】}},
+  {【DEFAULT】: {【k】: 【v】}},
+  {【网】: {【】: 【v】}},
+  {【网】: {【 k】: 【v】}},
+  {【网】: {【k 】: 【v】}},
+  {【网】: {【#注】: 【v】}},
+  {【网】: {【;注】: 【v】}},
+  {【网】: {【[头】: 【v】}},
+  {【网】: {【k】: 【 两端】}},
+  {【网】: {【k】: 【两端 】}}
+]
+循环 坏 于 坏表 {
+  尝试 { INI.编(坏) } 接住 (e) { 文本：e }
+}
+";
+    std::fs::write(d.join("主.tsnow"), main).unwrap();
+    let (t, v) = run_both_path(&d.join("主.tsnow"), "INI 编校验");
+    let want = "true
+true
+INI 无效：编 不收空节名（解 读作空节名而裁弃）
+INI 无效：编 不收节名首尾空白（解 去空白后改名）
+INI 无效：编 不收节名首尾空白（解 去空白后改名）
+INI 无效：编 不收 DEFAULT 节（解 裁弃）
+INI 无效：编 不收空键（解 读作空键而裁弃）
+INI 无效：编 不收键首尾空白（解 去空白后改名）
+INI 无效：编 不收键首尾空白（解 去空白后改名）
+INI 无效：编 不收以 # 或 ; 起头的键（解 读作整行注释）
+INI 无效：编 不收以 # 或 ; 起头的键（解 读作整行注释）
+INI 无效：编 不收以 [ 起头的键（解 读作节头）
+INI 无效：编 不收值首尾空白（解 去空白后失真）
+INI 无效：编 不收值首尾空白（解 去空白后失真）";
+    assert_eq!(combined(&t), want, "树意向");
+    assert_eq!(combined(&t), combined(&v), "树/VM");
+}
+
+/// 审阅修复批（2026-12-26）：参数库「带 = 即显式给值」（Go flag 同判）——`-名=` 得空
+/// 文字、不再取下一实参；`-开关=` 须是真或假（曾：以「带值为空」判有无给值，`-名=`
+/// 吞掉下一实参、`-开关=` 得真）。树/VM 双后端逐字。
+#[test]
+fn args_explicit_equals_is_a_value() {
+    let lib = std::fs::read_to_string("库/参数.tsnow").unwrap();
+    let d = std::path::Path::new("build/vm-sandbox/tiku_args_eq");
+    let _ = std::fs::remove_dir_all(d);
+    std::fs::create_dir_all(d).unwrap();
+    std::fs::write(d.join("参数.tsnow"), &lib).unwrap();
+    let main = "库 参数 = 【参数.tsnow】
+名 集 = 参数.新(【示】, 【说】)
+参数.文字(集, 【名】, 【缺】, 【名字】)
+参数.整数(集, 【深】, 3, 【深度】)
+参数.开关(集, 【详】, 【过程】)
+名 果 = 参数.解析(集, [【-名=】, 【x】])
+文本：果[【名】] == 【】
+文本：果[【余】]
+名 果2 = 参数.解析(集, [【--深=7】, 【7】])
+文本：果2[【深】]
+文本：果2[【余】]
+名 果3 = 参数.解析(集, [【-名=】, 【-详】])
+文本：果3[【名】] == 【】
+文本：果3[【详】]
+名 果4 = 参数.解析(集, [【-详=真】])
+文本：果4[【详】]
+名 果5 = 参数.解析(集, [【-详=假】])
+文本：果5[【详】]
+名 果6 = 参数.解析(集, [【-名=】])
+文本：果6[【名】] == 【】
+尝试 { 参数.解析(集, [【-详=】]) } 接住 (e) { 文本：e }
+尝试 { 参数.解析(集, [【-深=】]) } 接住 (e) { 文本：e }
+尝试 { 参数.解析(集, [【-名】]) } 接住 (e) { 文本：e }
+";
+    std::fs::write(d.join("主.tsnow"), main).unwrap();
+    let (t, v) = run_both_path(&d.join("主.tsnow"), "参数显式等号");
+    // 两条错误消息以「得到 」收尾（值为空）——写成单行转义串，免得源码行尾空白被
+    // `git diff --check` 标红、或被编辑器的自动去尾空白吃掉而让期望失真。
+    let want = "true\n[\"x\"]\n7\n[\"7\"]\ntrue\ntrue\ntrue\nfalse\ntrue\n参数 无效：开关 -详 需要真或假，得到 \n参数 无效：旗标 -深 需要整数，得到 \n参数 无效：旗标 -名 需要值";
+    assert_eq!(combined(&t), want, "树意向");
+    assert_eq!(combined(&t), combined(&v), "树/VM");
+}
+
+/// 审阅修复批（2026-12-26）：测试库表项校验收「期败文须是文字」——非文字的期败文在
+/// `跑`／`跑选` 入口即报 测试 无效（曾：不验类型，测内 die 后 `查找(炸, 期)` 以数作
+/// 第二参数，内置的参数类型错逃出 跑，整批中止）；空期败文＝任何失败皆可。树/VM 逐字。
+#[test]
+fn test_library_validates_expected_message_type() {
+    let lib = std::fs::read_to_string("库/测试.tsnow").unwrap();
+    let d = std::path::Path::new("build/vm-sandbox/tiku_test_expect");
+    let _ = std::fs::remove_dir_all(d);
+    std::fs::create_dir_all(d).unwrap();
+    std::fs::write(d.join("测试.tsnow"), &lib).unwrap();
+    std::fs::write(d.join("路径.tsnow"), std::fs::read_to_string("库/路径.tsnow").unwrap()).unwrap();
+    let main = "库 测试 = 【测试.tsnow】
+尝试 { 测试.跑([[【t】, 函数() { 错：【炸】 }, 7]]) } 接住 (e) { 文本：e }
+尝试 { 测试.跑选([[【t】, 函数() { 结果 1 }, 7]], 【*】) } 接住 (e) { 文本：e }
+名 报 = 测试.跑([
+  [【应败】, 函数() { 错：【炸】 }, 【炸】],
+  [【任败】, 函数() { 错：【任意】 }, 【】]
+])
+文本：报【【过】】
+文本：【跑完】
+";
+    std::fs::write(d.join("主.tsnow"), main).unwrap();
+    let (t, v) = run_both_path(&d.join("主.tsnow"), "测试期败文");
+    let want = "测试 无效：跑 表项期败需要文字，得到 数
+测试 无效：跑 表项期败需要文字，得到 数
+2
+跑完";
+    assert_eq!(combined(&t), want, "树意向");
+    assert_eq!(combined(&t), combined(&v), "树/VM");
+}
