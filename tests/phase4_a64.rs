@@ -7044,6 +7044,134 @@ y ^= -2000
     }
 }
 
+/// D396：浮点取余 `%` 结果为 ±0 时符号随**除数**（CPython `float_rem` 的 `copysign(0, wx)`；
+/// x86 rt_fmod 同构）。语言层观测口＝定点格式化内置 `保留(数, 位)`（负零带 `-`）。VM 侧
+/// 先对 Python 对拍值钉一遍（独立数据面），选择器 emu 输出对 VM 逐字（x86 侧同锚见
+/// phase4_native::d396_float_mod_zero_sign_native）。
+#[test]
+fn d396_float_mod_zero_sign_a64() {
+    let vm = |src: &str| -> String {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let mut out = vec![];
+        tansnow::vm::run(&fp, &mut out).unwrap_or_else(|d| panic!("VM: {d}"));
+        out.join("\n")
+    };
+    let src = "文本：保留(4.0 % -2.0, 1)
+文本：保留(-4.0 % 2.0, 1)
+文本：保留(0.0 % -3.0, 1)
+文本：保留(-0.0 % 3.0, 1)
+文本：保留(5.0 % 5.0, 1)
+文本：保留(5.0 % -5.0, 1)
+文本：保留(-5.0 % 5.0, 1)
+文本：保留(-0.0 % -3.0, 1)
+文本：保留(2.5 % -1.25, 2)
+文本：保留(0.0 % -3.0, 0)
+文本：保留(-0.0 % 3.0, 0)
+文本：保留(5e-324 % -5e-324, 1)
+文本：保留(1e300 % -1e300, 1)
+文本：保留(-7.0 % 2.0, 1)
+文本：保留(7.0 % -2.0, 1)
+名 z = 4.0
+z %= -2.0
+文本：保留(z, 1)
+名 w = -4.0
+w %= 2.0
+文本：保留(w, 1)";
+    let want = "-0.0\n0.0\n-0.0\n0.0\n0.0\n-0.0\n0.0\n-0.0\n-0.00\n-0\n0\n-0.0\n-0.0\n1.0\n-1.0\n-0.0\n0.0";
+    assert_eq!(vm(src), want, "VM 基线（Python 对拍值）");
+    let (emu_out, code) = sel_run(src);
+    assert_eq!(code, 0, "{src} 选择器出口码");
+    assert_eq!(
+        emu_out,
+        format!("{want}\n").as_bytes(),
+        "{src} 两架构 stdout 逐字对拍"
+    );
+}
+
+/// D397：原生深相等迭代机（与 VM `ops::deep_eq` 同构——显式栈后进先出＋全局已访对＋
+/// 同引用短路＋作用域 bump 块）。修前递归＋父链：共享菱形 DAG 指数展开、深链先下潜后
+/// 判同级标量（VM 得假、原生报「比较过深」）、含 偏一。x86 侧同锚见
+/// phase4_native::d397_deep_eq_isomorphic_native；八面同构（⑧ 读模拟器 RW 的 bump 槽）。
+#[test]
+fn d397_deep_eq_isomorphic_a64() {
+    let vm = |src: &str| -> String {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let mut out = vec![];
+        tansnow::vm::run(&fp, &mut out).unwrap_or_else(|d| panic!("VM: {d}"));
+        out.join("\n")
+    };
+    let ok = |src: &str| {
+        let want = format!("{}\n", vm(src));
+        let (out, code) = sel_run(src);
+        assert_eq!(code, 0, "{src} 选择器出口码");
+        assert_eq!(out, want.as_bytes(), "{src} 两架构 stdout 逐字对拍");
+    };
+    // ① 顺序同构：同级标量先判，不等即假
+    ok("名 x = 1\n循环 i 从 1 到 1002 { x = [x] }\n名 y = 1\n循环 i 从 1 到 1002 { y = [y] }\n文本：[x, 1] == [y, 2]\n文本：[1, x] == [2, y]\n文本：[[x], 1] == [[y], 2]\n文本：[x, 1] != [y, 2]");
+    // ② 走到底才报深：与 VM 同文案
+    let (out, code) = sel_run("名 x = 1\n循环 i 从 1 到 1002 { x = [x] }\n名 y = 1\n循环 i 从 1 到 1002 { y = [y] }\n文本：[x, 1] == [y, 1]");
+    assert_eq!(
+        code, 127,
+        "深链诊断出口码（out={:?}）",
+        String::from_utf8_lossy(&out)
+    );
+    assert!(
+        String::from_utf8_lossy(&out).contains("比较过深（上限 1000 层）"),
+        "深链诊断文案：{}",
+        String::from_utf8_lossy(&out)
+    );
+    // ③ 共享菱形 DAG 线性
+    ok("名 L = [1]\n循环 i 从 1 到 24 { L = [L, L] }\n名 R = [1]\n循环 i 从 1 到 24 { R = [R, R] }\n文本：L == R\n名 R2 = [1]\n循环 i 从 1 到 24 { R2 = [R2, R2] }\n文本：L == R2\n文本：[L, 1] == [R, 2]\n名 R3 = [1]\n循环 i 从 1 到 24 { R3 = [R3, [R3, 0]] }\n文本：L == R3");
+    // ④ 环对（D102）
+    ok("名 a = []\n追加(a, a)\n名 b = []\n追加(b, b)\n文本：a == b\n名 c = [1]\n追加(c, c)\n名 d = [1]\n追加(d, d)\n文本：c == d\n名 e = [2]\n追加(e, e)\n文本：c == e\n文本：[a, c] == [b, d]\n名 p = []\n名 q = []\n追加(p, q)\n追加(q, p)\n追加(q, 1)\n文本：p == q");
+    // ⑤ 字典：序无关、嵌套、键集不同
+    ok("名 p = {【a】: [1, [2, 3]], 【b】: 3}\n名 q = {【b】: 3, 【a】: [1, [2, 3]]}\n文本：p == q\n名 r = {【a】: [1, [2, 4]], 【b】: 3}\n文本：p == r\n名 s = {【a】: [1, [2, 3]]}\n文本：p == s\n文本：{【a】: 1} == {【b】: 1}\n文本：{} == {}");
+    // ⑥ 同引用短路与混合类
+    ok("名 t = [1, [2]]\n名 u = [t, t]\n文本：u == [t, t]\n文本：[1, [2]] == [1, {【k】: 2}]\n文本：[] == []\n文本：[[]] == [[]]\n文本：[[1], [2]] == [[1], [2]]");
+    // ⑦ 含 走 L_VALEQ（同类容器深比、余标量；空参与仍 die）
+    ok("名 c = [1]\n追加(c, c)\n名 d = [1]\n追加(d, d)\n文本：含([c], d)\n文本：含([c], 5)\n文本：含([5], c)\n名 x = 1\n循环 i 从 1 到 900 { x = [x] }\n名 y = 1\n循环 i 从 1 到 900 { y = [y] }\n文本：含([x, 7], y)");
+    ok("文本：含([1.0, 2], 1)\n文本：含([1, 2], 1.0)\n文本：含([【a】, 【b】], 【a】)\n文本：含([1.5], 1)");
+    // ⑧ 零净分配：作用域 bump 块回滚——比对前后 bump 槽相同
+    let build = "名 L = [1]\n循环 i 从 1 到 24 { L = [L, L] }\n名 R = [1]\n循环 i 从 1 到 24 { R = [R, R] }\n名 c = []\n追加(c, c)\n名 d = []\n追加(d, d)\n名 w = [L]\n名 k = 0\n";
+    let used_src = format!(
+        "{build}循环 i 从 1 到 200 {{\n  如果 L == R {{ k += 1 }}\n  如果 c == d {{ k += 1 }}\n  如果 含(w, R) {{ k += 1 }}\n}}\n文本：k\n"
+    );
+    let base_src = format!(
+        "{build}循环 i 从 1 到 200 {{\n  k += 1\n  k += 1\n  k += 1\n}}\n文本：k\n"
+    );
+    // 200 轮×三比较≈百万级指令：用大燃料（sel_run 的 1M 不够）
+    let run_fuel = |src: &str, fuel: u64| -> (Vec<u8>, i64) {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let img = compile_a64(&fp).expect("选择器编译");
+        run_kernel(img, &[], fuel)
+    };
+    let want_used = format!("{}\n", vm(&used_src));
+    let (out, code) = run_fuel(&used_src, 50_000_000);
+    assert_eq!(code, 0, "used_src 出口码");
+    assert_eq!(out, want_used.as_bytes(), "used_src 两架构 stdout 逐字对拍");
+    let final_bump = |src: &str| -> u64 {
+        let lexed = tansnow::lexer::lex(src).unwrap();
+        let stmts = tansnow::parser::parse(&lexed.toks, &lexed.lines, &lexed.cols).unwrap();
+        let fp = tansnow::bytecode::compile(&stmts);
+        let img = compile_a64(&fp).expect("选择器编译");
+        let (m, code) = run_kernel_state(img, &[], 50_000_000);
+        assert_eq!(code, 0, "零净分配程序出口码");
+        // 选择器 RW 布局：bump 槽＝rw+24（compile_sel_with_heap 固定槽）
+        u64::from_le_bytes(m.rw[24..32].try_into().unwrap())
+    };
+    assert_eq!(
+        final_bump(&used_src),
+        final_bump(&base_src),
+        "深比较须零净分配（栈与已访表随 bump 块回滚）"
+    );
+}
+
 /// D394：浮点整除 `//` 走 bg_floordiv（bg_fmod_raw 拆层＋bg_flt_floor 复用；x86
 /// rt_floordiv 同构）。选择器 emu 输出对 VM 逐字；VM 侧先对 Python 对拍值（独立
 /// 数据面）钉一遍，防两端同病（x86 侧同锚见
@@ -9158,9 +9286,8 @@ fn d257_3a_str_guards() {
     );
 }
 
-/// S3：含 数组臂的 A64 显式边界（容器深比较／数族跨表征精确比较挂账——
-/// 明 die 可接住，与「未实现内置」同族；VM 面为深比较真值故不与 VM 对拍，
-/// 只钉 A64 接住的文案与续行）。
+/// S3（D397 起）：含 数组臂在 A64 改逐元素 `L_VALEQ`——旧标量子集挂账边界撤销，
+/// 容器深比较（`含([[1]], [1])`）与数族跨表征（`含([1], 1.5)`）与 VM 同判，逐字对拍。
 #[test]
 fn d257_3a_has_boundary() {
     let src = "尝试 { 含([[1]], [1]) } 接住 (e) { 文本：e }\n\
@@ -9168,13 +9295,11 @@ fn d257_3a_has_boundary() {
 尝试 { 含([0], 9223372036854775808) } 接住 (e) { 文本：e }\n\
 文本：【后】\n";
     let fp = fp_of(src);
+    let mut want_out = vec![];
+    tansnow::vm::run(&fp, &mut want_out).unwrap_or_else(|d| panic!("VM: {d}"));
     let img = compile_a64(&fp).unwrap_or_else(|e| panic!("A64: {e}"));
+    let want = format!("{}\n", want_out.join("\n")).into_bytes();
     let (out, code) = run_kernel(img, &[], 2_000_000);
-    let want = "含 的数组元素比较暂不支持此类型组合\n\
-含 的数组元素比较暂不支持此类型组合\n\
-含 的数组元素比较暂不支持此类型组合\n\
-后\n"
-        .as_bytes();
     assert_eq!(
         code,
         0,
@@ -9183,9 +9308,9 @@ fn d257_3a_has_boundary() {
     );
     assert_eq!(
         out, want,
-        "S3 A64 挂账边界（明 die 可接住＋续行）\nEMU={:?}\nWANT={:?}",
+        "S3 含 数组臂与 VM 同判（D397）\nEMU={:?}\nVM={:?}",
         String::from_utf8_lossy(&out),
-        String::from_utf8_lossy(want)
+        String::from_utf8_lossy(&want)
     );
 }
 

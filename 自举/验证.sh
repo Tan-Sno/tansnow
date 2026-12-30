@@ -4,11 +4,14 @@
 #   套件：lib tiku regressions phase4_native phase4_a64 phase4_real phase4_spike
 #         phase5_bootstrap phase5_retire fuzz
 #   sh 自举/验证.sh 发布               # 发布闸＝十套件（调试构建）＋醒锚清单「发布前」闸
-#   sh 自举/验证.sh 换种               # 换种闸＝醒锚清单「换种后」闸（只跑闸；十套件另跑）
+#   sh 自举/验证.sh 换种               # 换种快闸＝醒锚清单「换种后」闸（retire_a64_selfcross＋d266_peak_budget，约 5–10 分钟）；
+#                                      #   常规换种批用这一档；不跑 qemu 三段自举
+#   sh 自举/验证.sh 换种全             # 收尾重闸＝醒锚清单「收尾」闸（d261_a64_three_stage qemu 三段自举，约 2h55）；
+#                                      #   版本发布/批次完结收尾时跑一次
 # 两轮内存环境（档案 §二）：
 #   phase5_bootstrap（自举对拍）须 TANSNOW_LIB 缺席；其余各套须 TANSNOW_LIB＝仓根。
 # 真机闸：发布前设 TANSNOW_REQUIRE_REAL=1——WSL 发行版 / qemu-aarch64-static 缺席即红；
-#   默认未设或 0＝保留开发态「缺席打印跳过、不算红」语义。发布／换种两模式强制置 1。
+#   默认未设或 0＝保留开发态「缺席打印跳过、不算红」语义。发布／换种／换种全三模式强制置 1。
 # 醒锚闸（2026-12-17）：tests/ignore_manifest.txt 第 3 列「唤醒触发器」即选择器。
 #   取经 NUnit Explicit——闸只因被正向选中而运行，不因「跑全套」而顺带运行；
 #   取经 LLVM lit——「记在账上」不等于「跑过」：清单在册而未报 ok、归属不唯一、
@@ -77,6 +80,7 @@ ALL="lib tiku regressions phase4_native phase4_a64 phase4_real phase4_spike phas
 GATE=""
 case "${1:-}" in
   发布|换种) GATE="$1"; shift ;;
+  换种全) GATE=换种全; shift ;;
 esac
 SUITES=""
 if [ -n "$GATE" ]; then
@@ -161,6 +165,7 @@ run_gates() {  # $1=触发器 → 逐套件串行执行；任一闸未报 ok 即
 if [ -n "$GATE" ]; then
   trig=发布前
   [ "$GATE" = 换种 ] && trig=换种后
+  [ "$GATE" = 换种全 ] && trig=收尾
   if [ "${TANSNOW_GATE_LIST:-0}" = 1 ]; then
     # 只列单：不编译、不运行——清单解析本身即可被机器核对
     out=$(gate_list "$trig") || { echo "醒锚闸清单解析失败（触发器：$trig）" >&2; exit 1; }

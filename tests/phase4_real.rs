@@ -2458,16 +2458,16 @@ fn real_d257_3a_str() {
         assert!(ok.is_err(), "{i} VM 应 die：{src}");
         assert_eq!(r.code, 127, "{i} A64 应 die 127：{src}");
     }
-    // 含 的数组深比较是显式记债：真机接住文案＋续行（不拿 VM 真值作 oracle）
-    let (r, _) = qemu_of(
-        "尝试 { 含([[1]], [1]) } 接住 (e) { 文本：e }\n文本：【后】",
-        "d2573astrhas",
-    );
-    assert_eq!(r.code, 0, "含 挂账边界应可接住：{:?}", String::from_utf8_lossy(&r.err));
+    // 含 的数组深比较：D397 起逐元素走 L_VALEQ（旧挂账边界撤），qemu 真机与 VM 同判
+    let src_has = "尝试 { 含([[1]], [1]) } 接住 (e) { 文本：e }\n文本：【后】";
+    let (r, _) = qemu_of(src_has, "d2573astrhas");
+    let (want_has, ok_has) = vm_run(src_has);
+    assert!(ok_has.is_ok(), "VM 含 应通过：{:?}", ok_has);
+    assert_eq!(r.code, 0, "含 数组臂应可接住：{:?}", String::from_utf8_lossy(&r.err));
     assert_eq!(
         r.out,
-        "含 的数组元素比较暂不支持此类型组合\n后\n".as_bytes(),
-        "含 挂账边界真机文案＋续行"
+        format!("{}\n", String::from_utf8(want_has).unwrap()).into_bytes(),
+        "含 数组臂真机与 VM 同判（D397）"
     );
     // 运行 返回标签消费（曾 6＝TAG_FN；选择器侧 r【0】 直接 die）
     let (r, _) = qemu_of(

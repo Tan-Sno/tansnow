@@ -5798,15 +5798,17 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
 
     // ---- bg_fmod(x0=x 位形, x1=y 位形) → x0=floored fmod 位形 ----
     //      ＝bg_fmod_raw＋公共调整臂（ops::floor_op 取余尾；孪生 fltspec::
-    //      fmod_floor_spec，x86 rt_fmod 同构）：r≠±0 且 sign(r)≠sign(y) → r+y。
-    //      非叶（bl）——lib 序言存 x30；x1 经 raw 只读，调整臂仍取 y。
+    //      fmod_floor_spec，x86 rt_fmod 同构）：r≠±0 且 sign(r)≠sign(y) → r+y；
+    //      r==±0 → 零号取 y（D396；蓝本 CPython float_rem 的 copysign(0, wx)
+    //      ——清 r 的符号位、或上 y 的符号位）。非叶（bl）——lib 序言存 x30；
+    //      x1 经 raw 只读，调整臂仍取 y。
     sel.place("bg_fmod");
     lib_prologue(sel, 96);
     sel.bl("bg_fmod_raw"); // x0 = fmod(x,y)
     sel.place("fmod_adj");
     flt_cst(sel, R64::X16, 0x7FFF_FFFF_FFFF_FFFF);
     sel.words.push(e::and_reg64(R64::X17, R64::X0, R64::X16));
-    sel.cbz(R64::X17, "fmod_adj_out"); // ±0 不调
+    sel.cbz(R64::X17, "fmod_adj_zero"); // ±0：零号取除数（D396）
     sel.words.push(e::lsr64(R64::X17, R64::X0, 63));
     sel.words.push(e::lsr64(R64::X15, R64::X1, 63));
     sel.words.push(e::cmp_reg64(R64::X17, R64::X15));
@@ -5815,6 +5817,12 @@ fn emit_big_lib(sel: &mut Sel, tabs: &RtTabs) -> A64BigTabs {
     sel.words.push(e::fmov_d_gpr(1, R64::X1));
     sel.words.push(e::fadd_d(0, 0, 1));
     sel.words.push(e::fmov_gpr_d(R64::X0, 0));
+    sel.b("fmod_adj_out");
+    sel.place("fmod_adj_zero"); // x16 仍为 0x7FFF…（上方已装）
+    sel.words.push(e::movz64(R64::X17, 0x8000, 3)); // 2^63（符号位）
+    sel.words.push(e::and_reg64(R64::X17, R64::X17, R64::X1)); // y 的符号位
+    sel.words.push(e::and_reg64(R64::X0, R64::X0, R64::X16)); // 清 r 的符号位
+    sel.words.push(e::orr_reg64(R64::X0, R64::X0, R64::X17));
     sel.place("fmod_adj_out");
     lib_epilogue(sel, 96);
 

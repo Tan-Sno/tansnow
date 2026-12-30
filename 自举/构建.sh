@@ -83,10 +83,10 @@ restore_profile() {
 [ -f "$ELF/cgen.elf" ] || { echo "找不到种子工具链：$ELF（用 TANSNOW_REPO 指向仓库根）" >&2; exit 2; }
 
 # —— 种子对账表（sha256；与 自举/零依赖声明.md 同源）——
-LEX=9d831f960167c6982f17ddaa10991f875ed5555fd0f355a74e71c6ffc903f0ab
-PAR=aa2a35592e9e23743b1aa0b590f626fa33dc5cc8becc32b64b9409cfe4749f7f
-COM=e7e7e8d83b596bd1cc449f3262e92dfc0d3c935b1d25eeac400c01661cd95c22
-CGN=d19d0073948f422d396681bb036a5b97f74ca18b1b38ad2a516c37dcd0e51f69
+LEX=e85db6621935eec9464683089d3b61b2802f4d366c9930f8ba3bbbd0538dbdab
+PAR=5b5d83c350c29d1c054b7887721a523d397c10ab73b6e070a5c24e22bc24c24c
+COM=16e7d1cbfd31fd21e912aa23c6c8e34fda3b81b0b752d6d4398319a80dd378dd
+CGN=375365dfa7ea033a53c873d5d682d936ab48cc63e26bc014d7128e2f1b6dd92c
 
 usage() {
   echo "用法：sh 构建.sh 自检 | 程序 <源.tsnow> [参数...] | 编译 <源.tsnow> [输出.elf] | 交叉 <源.tsnow> [输出.elf] | 校验 <源.tsnow> | 凭据 <产物.elf> [源.tsnow] | 医生" >&2

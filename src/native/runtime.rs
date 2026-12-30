@@ -624,6 +624,10 @@ pub const S_BUILTIN: &str = "〈内置函数〉";
 
 /// 深相等防环护栏（VM 为已访集合——差异记台账：仅互套循环结构可达，题集不可达）
 pub const DEEPCYCLE_MAX: i64 = 1000;
+/// D397：深相等已访对哈希混合常数（x86／A64 同式：
+/// h=((pa>>4)·K1)⊕((pf>>4)·K2)；h^=h>>29；idx=h∧mask——容器 16 字节对齐，先去低位）
+const DQ_K1: u64 = 0x9E37_79B9_7F4A_7C15;
+const DQ_K2: u64 = 0xC2B2_AE3D_27D4_EB4F;
 
 /// 帧深护栏（与 VM frames.len() > 2000 逐数对齐——含 main 帧）
 pub const DEPTH_MAX: i64 = 2000;
@@ -5511,7 +5515,8 @@ fn emit_builtin(m: &mut Em) {
     m.e.alu_rm_imm8(AluOp::Sub, OpRm::Reg(R::rdx), 16); // StrObj*
     m.e.mov_r_imm32(R::rax, TAG_STR as i32);
     m.jmp("bu_done");
-    // —— 含（M4b）：数组深比（rt_pair_eq＝ops::eq 同源，空参与即死 D037）；字典查键 ——
+    // —— 含（M4b）：数组逐元素 ops::eq（rt_val_eq——同类容器走 rt_deep_eq 迭代机 D397，
+    //    空参与即死 D037）；字典查键 ——
     // 槽：[rbp-48]=i [rbp-56]=entries
     m.label("bu_has");
     m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::r13), 2);
@@ -5543,9 +5548,7 @@ fn emit_builtin(m: &mut Em) {
     m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::rax), R::r10);
     m.e.mov_r(R::rdi, R::rax); // 元素 Val*
     m.e.lea_r_m(R::rsi, Mem::disp(R::r14, -16)); // args[1]
-    m.e.mov_r_imm32(R::rdx, 0); // 深度 0
-    m.e.alu_r_rm(AluOp::Xor, R::rcx, OpRm::Reg(R::rcx)); // 父记录链空（D102）
-    m.call("rt_pair_eq");
+    m.call("rt_val_eq"); // D397：ops::eq 入口（同类容器走 rt_deep_eq 迭代机）
     m.e.test_rm_r(OpRm::Reg(R::rax), R::rax);
     m.jcc(Cc::Ne, "bu_htrue");
     m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -48), 1);
@@ -11548,188 +11551,449 @@ fn emit_builtin(m: &mut Em) {
     m.e.ret();
 }
 
-/// 深相等三件套（契约第 6 条）：
-/// rt_deep_eq(rdi/rsi=两容器 Val*) → rax=0/1 —— cgen 入口（调用方已证同 tag）
-/// rt_deep_eq_d(rdi, rsi, rdx=深度, rcx=父记录链) —— 递归内入口：别名指针即等；
-///   已访对链命中即等（环结构终止——D102）；字典与序无关；
-///   深度上限 1000 显式诊断（环先判等，未命中才 die）
-/// rt_pair_eq(rdi, rsi, rdx=深度) —— 元素对：同类容器递归深比（先查别名），余者 rt_scalar_eq
+/// 深相等（契约第 6 条；D397 起与 VM `ops::deep_eq` 同构的**迭代机**——曾为递归＋
+/// 挂在机器栈的祖先链：共享菱形 DAG 指数展开（28 层 VM 0.02 s、原生 15 s 未竟），且
+/// 先下潜后判同级标量，`[深1002链,1]==[深1002链',2]` VM 得假而原生报「比较过深」）：
+/// rt_deep_eq(rdi/rsi=两容器 Val*) → rax=0/1 —— cgen 入口（调用方已证同 tag）。
+///   VM 语义逐条同：①别名指针即等；②全局「已访对」集合——每对容器至多展开一次
+///   （共享菱形 DAG 线性；环对视作等——D102）；③显式栈后进先出：弹出一条后走完
+///   其全部元素对（标量即判、同类容器对只入栈），首个不等即返回假——栈中更深的
+///   待办不再弹出；④弹出深度 ≥ 1000 的条目才报「比较过深」（D102）。
+///   栈（24B/项：e,f,深度）与已访表（开放寻址、16B/槽：pa,pf，空槽＝0,0；已访数过半
+///   即倍增重散）从 bump 堆分配，例程退出时把 bump 指针回滚到入口值——临时内存整体
+///   归还（期间 rt_scalar_eq 为 BIG 混比分配的临时 BigObj 同归）。运行时首个「作用域
+///   bump 块」：安全前提＝块内被调（rt_scalar_eq／rt_streq／rt_big_cmp／rt_big_from_*／
+///   rt_memcpy）不做任何被外部引用的持久分配；字符串快臂的 HotPtr／HotEnd 记账在
+///   回滚后自洽（回滚前 Bump==HotEnd 则回滚后亦然）。
+///   哈希（x86／A64 同式）：h=((pa>>4)·K1)⊕((pf>>4)·K2)；h^=h>>29；idx=h∧mask。
 /// rt_scalar_eq(rdi, rsi) —— ops::eq 标量臂：空 参与即 die（D037 全文）；整浮精确判等
 ///   （下界含 −2^63，与 cmp_i64_float 同判）；文字 rt_streq；函数/内置按同一性
+///   （会改写 r12／r13——调用方不得跨调用持活值）
 fn emit_deep_eq(m: &mut Em) {
+    // 帧槽（rbp 负偏移；状态一律落槽——rt_scalar_eq 改写 r12／r13）：
+    //   -48 S 基址｜-56 sp｜-64 cap_s｜-72 H 基址｜-80 掩码｜-88 已访数｜-96 入口 bump｜
+    //   -104 ev｜-112 fv｜-120 depth｜-128 ea 游标｜-136 eb 游标｜-144 剩余 n｜-152 键｜
+    //   -160 j｜-168 新 H｜-176 lenB｜-184 新 S｜-192 a｜-200 b｜-208 eb 基址（字典）
+    // —— ops::eq 入口（「含」等外调）：同类容器 → rt_deep_eq（深度 0、全新已访集——与 VM
+    //    `eq` 对每个元素各起一次 deep_eq 同判）；余 → rt_scalar_eq（尾跳）——
+    m.label("rt_val_eq");
+    m.e.mov_r(R::rax, mem(R::rdi, 0));
+    m.e.mov_r(R::rcx, mem(R::rsi, 0));
+    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rax), TAG_ARR as i8);
+    m.jcc(Cc::Ne, "ve_na");
+    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rcx), TAG_ARR as i8);
+    m.jcc(Cc::Ne, "ve_scalar");
+    m.jmp("rt_deep_eq");
+    m.label("ve_na");
+    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rax), TAG_DICT as i8);
+    m.jcc(Cc::Ne, "ve_scalar");
+    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rcx), TAG_DICT as i8);
+    m.jcc(Cc::Ne, "ve_scalar");
+    m.jmp("rt_deep_eq");
+    m.label("ve_scalar");
+    m.jmp("rt_scalar_eq");
     m.label("rt_deep_eq");
-    m.e.mov_r_imm32(R::rdx, 0); // 深度 0
-    m.e.alu_r_rm(AluOp::Xor, R::rcx, OpRm::Reg(R::rcx)); // 父记录链空
-    m.call("rt_deep_eq_d");
-    m.e.ret();
-    m.label("rt_deep_eq_d");
     m.e.push_r(R::rbp);
     m.e.mov_r(R::rbp, OpRm::Reg(R::rsp));
     m.e.push_r(R::r12);
     m.e.push_r(R::r13);
     m.e.push_r(R::r14);
     m.e.push_r(R::r15);
-    m.e.alu_rm_imm32(AluOp::Sub, OpRm::Reg(R::rsp), 160);
-    m.e.mov_r(R::r12, R::rdi); // a
-    m.e.mov_r(R::r13, R::rsi); // b
-    m.e.mov_r(R::r14, R::rdx); // 深度
-    m.e.mov_rm_r(mem(R::rbp, -120), R::rcx); // 父记录链（D102；记录基址 -136）
-                                             // 别名即等（VM container_ptr 首查——先于护栏）
-    m.e.mov_r(R::rax, mem(R::r12, 8));
-    m.e.mov_r(R::rcx, mem(R::r13, 8));
+    m.e.push_r(R::rbx);
+    m.e.alu_rm_imm32(AluOp::Sub, OpRm::Reg(R::rsp), 232);
+    m.e.mov_rm_r(mem(R::rbp, -192), R::rdi); // a
+    m.e.mov_rm_r(mem(R::rbp, -200), R::rsi); // b
+    // —— 入口 bump 存槽（退出回滚）——须先于别名短路：别名径直达 dq_true→dq_ret，
+    //    同样要回写 Bump（先跳则 dq_ret 把未初始化的栈槽当入口值写回）——
+    m.mov_r_sym(R::rax, DataSym::Bump);
+    m.e.mov_r(R::rax, mem(R::rax, 0));
+    m.e.mov_rm_r(mem(R::rbp, -96), R::rax);
+    m.e.mov_r(R::rax, mem(R::rdi, 8));
+    m.e.mov_r(R::rcx, mem(R::rsi, 8));
     m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rax), R::rcx);
-    m.jcc(Cc::Eq, "de_true");
-    // D102：已访对链（父记录 [rbp-136]）——环对先判等；未命中再查深度上限
-    m.e.mov_r(R::r10, mem(R::rbp, -120));
-    m.label("de_scan");
-    m.e.test_rm_r(OpRm::Reg(R::r10), R::r10);
-    m.jcc(Cc::Eq, "de_scan_done");
-    m.e.mov_r(R::rax, mem(R::r10, 0)); // a
-    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rax), R::r12);
-    m.jcc(Cc::Ne, "de_scan_next");
-    m.e.mov_r(R::rax, mem(R::r10, 8)); // b
-    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rax), R::r13);
-    m.jcc(Cc::Eq, "de_true");
-    m.label("de_scan_next");
-    m.e.mov_r(R::r10, mem(R::r10, 16)); // parent
-    m.jmp("de_scan");
-    m.label("de_scan_done");
-    // 深度上限（环已先判等——未命中才可能是真过深）
-    m.e.alu_rm_imm32(AluOp::Cmp, OpRm::Reg(R::r14), DEEPCYCLE_MAX as i32);
-    m.jcc(Cc::Lt, "de_ok");
+    m.jcc(Cc::Eq, "dq_true"); // 别名指针即等（VM container_ptr 首查）
+    // —— 栈 S：64 项 × 24B ——
+    m.e.mov_r_imm32(R::rdi, 64 * 24);
+    bump_block(m, "dqs");
+    m.e.mov_rm_r(mem(R::rbp, -48), R::rax);
+    m.e.mov_r_imm32(R::rax, 64);
+    m.e.mov_rm_r(mem(R::rbp, -64), R::rax);
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rax));
+    m.e.mov_rm_r(mem(R::rbp, -56), R::rax); // sp=0
+    // —— 已访表 H：256 槽 × 16B，清零 ——
+    m.e.mov_r_imm32(R::rdi, 256 * 16);
+    bump_block(m, "dqh");
+    m.e.mov_rm_r(mem(R::rbp, -72), R::rax);
+    m.e.mov_r(R::rdi, R::rax);
+    m.e.mov_r_imm32(R::rcx, 256 * 2);
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rax));
+    m.label("dq_zl");
+    m.e.mov_rm_r(mem(R::rdi, 0), R::rax);
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdi), 8);
+    m.e.alu_rm_imm8(AluOp::Sub, OpRm::Reg(R::rcx), 1);
+    m.jcc(Cc::Ne, "dq_zl");
+    m.e.mov_r_imm32(R::rax, 255);
+    m.e.mov_rm_r(mem(R::rbp, -80), R::rax); // 掩码
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rax));
+    m.e.mov_rm_r(mem(R::rbp, -88), R::rax); // 已访数 0
+    // —— 顶层对入集合、入栈（深度 0）——
+    m.e.mov_r(R::rdi, mem(R::rbp, -192));
+    m.e.mov_r(R::rax, mem(R::rdi, 8));
+    m.e.mov_r(R::rsi, mem(R::rbp, -200));
+    m.e.mov_r(R::rcx, mem(R::rsi, 8));
+    m.call("dq_hins");
+    m.e.mov_r(R::rdi, mem(R::rbp, -192));
+    m.e.mov_r(R::rsi, mem(R::rbp, -200));
+    m.e.alu_r_rm(AluOp::Xor, R::rdx, OpRm::Reg(R::rdx));
+    m.call("dq_push");
+    // —— 主循环：弹出 → 深度护栏 → 走完其元素对 ——
+    m.label("dq_loop");
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::rbp, -56), 0);
+    m.jcc(Cc::Eq, "dq_true");
+    m.e.alu_rm_imm8(AluOp::Sub, mem(R::rbp, -56), 1);
+    m.e.mov_r(R::rax, mem(R::rbp, -56));
+    m.e.mov_r(R::rcx, R::rax);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 4);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rcx), 3);
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::rax), R::rcx);
+    m.e.mov_r(R::rcx, mem(R::rbp, -48));
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::rax), R::rcx);
+    m.e.mov_r(R::rcx, mem(R::rax, 0));
+    m.e.mov_rm_r(mem(R::rbp, -104), R::rcx); // ev
+    m.e.mov_r(R::rcx, mem(R::rax, 8));
+    m.e.mov_rm_r(mem(R::rbp, -112), R::rcx); // fv
+    m.e.mov_r(R::rcx, mem(R::rax, 16));
+    m.e.mov_rm_r(mem(R::rbp, -120), R::rcx); // depth
+    m.e.alu_rm_imm32(AluOp::Cmp, OpRm::Reg(R::rcx), DEEPCYCLE_MAX as i32);
+    m.jcc(Cc::Lt, "dq_go");
     die_static(m, MSG_DEEPCYCLE);
-    m.label("de_ok");
-    // 记录本对（基址 -136：a,b,parent 连续 24B；指针存 [rbp-144] 供子调用）
-    m.e.mov_rm_r(mem(R::rbp, -136), R::r12);
-    m.e.mov_rm_r(mem(R::rbp, -128), R::r13);
-    m.e.lea_r_m(R::rax, Mem::disp(R::rbp, -136));
-    m.e.mov_rm_r(mem(R::rbp, -144), R::rax);
-    m.e.mov_r(R::rax, mem(R::r12, 0));
+    m.label("dq_go");
+    m.e.mov_r(R::rax, mem(R::rbp, -104));
+    m.e.mov_r(R::rax, mem(R::rax, 0)); // ev 为 Val*——判其标签字段（曾误把指针本身比 TAG_ARR）
     m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rax), TAG_ARR as i8);
-    m.jcc(Cc::Eq, "de_arr");
-    // —— 字典：与序无关（每键在对方中找同键值对）——
-    // 槽：[rbp-48]=ea 游标 [rbp-56]=len [rbp-64]=key [rbp-72]=eb 游标 [rbp-80]=j [rbp-88]=pb
-    m.e.mov_r(R::r15, mem(R::r12, 8)); // pa
-    m.e.mov_r(R::rax, mem(R::r13, 8)); // pb
-    m.e.mov_rm_r(mem(R::rbp, -88), R::rax);
-    m.e.mov_r(R::r15, mem(R::r15, DICT_LEN));
-    m.e.mov_r(R::r10, mem(R::rax, DICT_LEN));
-    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::r15), R::r10);
-    m.jcc(Cc::Ne, "de_false");
-    m.e.mov_rm_r(mem(R::rbp, -56), R::r15); // len（两侧相等）
-    m.e.mov_r(R::r15, mem(R::r12, 8));
-    m.e.mov_r(R::rax, mem(R::r15, DICT_ENTRIES));
-    m.e.mov_rm_r(mem(R::rbp, -48), R::rax); // ea 游标
-    m.e.mov_r(R::r15, mem(R::r15, DICT_LEN)); // 剩余计数
-    m.label("de_dlp");
-    m.e.test_rm_r(OpRm::Reg(R::r15), R::r15);
-    m.jcc(Cc::Eq, "de_true"); // 走完全部 entry
-    m.e.mov_r(R::rax, mem(R::rbp, -48));
+    m.jcc(Cc::Eq, "dq_arr");
+    // —— 字典：与序无关（a 的每个键在 b 中找同键条目，键 rt_streq）——
+    m.e.mov_r(R::rax, mem(R::rbp, -104));
+    m.e.mov_r(R::rax, mem(R::rax, 8)); // pa
+    m.e.mov_r(R::rcx, mem(R::rbp, -112));
+    m.e.mov_r(R::rcx, mem(R::rcx, 8)); // pb
+    m.e.mov_r(R::rdx, mem(R::rax, DICT_LEN));
+    m.e.mov_r(R::r8, mem(R::rcx, DICT_LEN));
+    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rdx), R::r8);
+    m.jcc(Cc::Ne, "dq_false");
+    m.e.mov_rm_r(mem(R::rbp, -144), R::rdx); // n
+    m.e.mov_rm_r(mem(R::rbp, -176), R::r8); // lenB
+    m.e.mov_r(R::rdx, mem(R::rax, DICT_ENTRIES));
+    m.e.mov_rm_r(mem(R::rbp, -128), R::rdx); // ea
+    m.e.mov_r(R::rdx, mem(R::rcx, DICT_ENTRIES));
+    m.e.mov_rm_r(mem(R::rbp, -208), R::rdx); // eb 基址
+    m.label("dq_dlp");
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::rbp, -144), 0);
+    m.jcc(Cc::Eq, "dq_next");
+    m.e.mov_r(R::rax, mem(R::rbp, -128));
     m.e.mov_r(R::rcx, mem(R::rax, ENT_KEY));
-    m.e.mov_rm_r(mem(R::rbp, -64), R::rcx); // key
-    m.e.mov_r(R::rax, mem(R::rbp, -88)); // pb
-    m.e.mov_r(R::rax, mem(R::rax, DICT_ENTRIES));
-    m.e.mov_rm_r(mem(R::rbp, -72), R::rax); // eb 重置
-    m.e.mov_r_imm32(R::rax, 0);
-    m.e.mov_rm_r(mem(R::rbp, -80), R::rax); // j
-    m.label("de_din");
-    m.e.mov_r(R::rcx, mem(R::rbp, -80));
-    m.e.mov_r(R::r10, mem(R::rbp, -56));
-    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rcx), R::r10);
-    m.jcc(Cc::Ae, "de_false"); // 缺键
-    m.e.mov_r(R::r11, mem(R::rbp, -72)); // eb
+    m.e.mov_rm_r(mem(R::rbp, -152), R::rcx); // 键
+    m.e.mov_r(R::rcx, mem(R::rbp, -208));
+    m.e.mov_rm_r(mem(R::rbp, -136), R::rcx); // eb 游标
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rax));
+    m.e.mov_rm_r(mem(R::rbp, -160), R::rax); // j=0
+    m.label("dq_din");
+    m.e.mov_r(R::rcx, mem(R::rbp, -160));
+    m.e.alu_r_rm(AluOp::Cmp, R::rcx, mem(R::rbp, -176));
+    m.jcc(Cc::Ae, "dq_false"); // 缺键
+    m.e.mov_r(R::r11, mem(R::rbp, -136));
     m.e.mov_r(R::rdi, mem(R::r11, ENT_KEY));
-    m.e.mov_r(R::rsi, mem(R::rbp, -64));
+    m.e.mov_r(R::rsi, mem(R::rbp, -152));
     m.call("rt_streq");
     m.e.test_rm_r(OpRm::Reg(R::rax), R::rax);
-    m.jcc(Cc::Ne, "de_dfound");
-    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -72), ENT_SIZE as i8);
-    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -80), 1);
-    m.jmp("de_din");
-    m.label("de_dfound");
-    m.e.mov_r(R::rdi, mem(R::rbp, -48)); // ea
+    m.jcc(Cc::Ne, "dq_dfound");
+    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -136), ENT_SIZE as i8);
+    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -160), 1);
+    m.jmp("dq_din");
+    m.label("dq_dfound");
+    m.e.mov_r(R::rdi, mem(R::rbp, -128));
     m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdi), ENT_TAG as i8);
-    m.e.mov_r(R::rsi, mem(R::rbp, -72)); // eb
+    m.e.mov_r(R::rsi, mem(R::rbp, -136));
     m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rsi), ENT_TAG as i8);
-    m.e.mov_r(R::rdx, R::r14);
-    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdx), 1);
-    m.e.mov_r(R::rcx, mem(R::rbp, -144));
-    m.call("rt_pair_eq");
+    m.e.mov_r(R::rdx, mem(R::rbp, -120));
+    m.call("dq_pair");
     m.e.test_rm_r(OpRm::Reg(R::rax), R::rax);
-    m.jcc(Cc::Eq, "de_false");
-    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -48), ENT_SIZE as i8);
-    m.e.alu_rm_imm8(AluOp::Sub, OpRm::Reg(R::r15), 1);
-    m.jmp("de_dlp");
+    m.jcc(Cc::Eq, "dq_false");
+    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -128), ENT_SIZE as i8);
+    m.e.alu_rm_imm8(AluOp::Sub, mem(R::rbp, -144), 1);
+    m.jmp("dq_dlp");
     // —— 数组：逐元素对 ——
-    // 槽：[rbp-48]=ea 游标 [rbp-56]=eb 游标
-    m.label("de_arr");
-    m.e.mov_r(R::r15, mem(R::r12, 8)); // pa
-    m.e.mov_r(R::r10, mem(R::r13, 8)); // pb
-    m.e.mov_r(R::rax, mem(R::r15, ARR_LEN));
-    m.e.mov_r(R::r9, mem(R::r10, ARR_LEN));
-    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rax), R::r9);
-    m.jcc(Cc::Ne, "de_false");
-    m.e.mov_r(R::rax, mem(R::r15, ARR_ELEMS));
-    m.e.mov_rm_r(mem(R::rbp, -48), R::rax); // ea 游标
-    m.e.mov_r(R::rax, mem(R::r10, ARR_ELEMS));
-    m.e.mov_rm_r(mem(R::rbp, -56), R::rax); // eb 游标
-    m.e.mov_r(R::r15, mem(R::r15, ARR_LEN)); // 剩余计数
-    m.label("de_alp");
-    m.e.test_rm_r(OpRm::Reg(R::r15), R::r15);
-    m.jcc(Cc::Eq, "de_true");
-    m.e.mov_r(R::rdi, mem(R::rbp, -48));
-    m.e.mov_r(R::rsi, mem(R::rbp, -56));
-    m.e.mov_r(R::rdx, R::r14);
-    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdx), 1);
-    m.e.mov_r(R::rcx, mem(R::rbp, -144));
-    m.call("rt_pair_eq");
+    m.label("dq_arr");
+    m.e.mov_r(R::rax, mem(R::rbp, -104));
+    m.e.mov_r(R::rax, mem(R::rax, 8)); // pa
+    m.e.mov_r(R::rcx, mem(R::rbp, -112));
+    m.e.mov_r(R::rcx, mem(R::rcx, 8)); // pb
+    m.e.mov_r(R::rdx, mem(R::rax, ARR_LEN));
+    m.e.mov_r(R::r8, mem(R::rcx, ARR_LEN));
+    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rdx), R::r8);
+    m.jcc(Cc::Ne, "dq_false");
+    m.e.mov_rm_r(mem(R::rbp, -144), R::rdx); // n
+    m.e.mov_r(R::rdx, mem(R::rax, ARR_ELEMS));
+    m.e.mov_rm_r(mem(R::rbp, -128), R::rdx); // ea
+    m.e.mov_r(R::rdx, mem(R::rcx, ARR_ELEMS));
+    m.e.mov_rm_r(mem(R::rbp, -136), R::rdx); // eb
+    m.label("dq_alp");
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::rbp, -144), 0);
+    m.jcc(Cc::Eq, "dq_next");
+    m.e.mov_r(R::rdi, mem(R::rbp, -128));
+    m.e.mov_r(R::rsi, mem(R::rbp, -136));
+    m.e.mov_r(R::rdx, mem(R::rbp, -120));
+    m.call("dq_pair");
     m.e.test_rm_r(OpRm::Reg(R::rax), R::rax);
-    m.jcc(Cc::Eq, "de_false");
-    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -48), 16);
-    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -56), 16);
-    m.e.alu_rm_imm8(AluOp::Sub, OpRm::Reg(R::r15), 1);
-    m.jmp("de_alp");
-    m.label("de_true");
+    m.jcc(Cc::Eq, "dq_false");
+    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -128), 16);
+    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -136), 16);
+    m.e.alu_rm_imm8(AluOp::Sub, mem(R::rbp, -144), 1);
+    m.jmp("dq_alp");
+    m.label("dq_next");
+    m.jmp("dq_loop");
+    // —— 出口：回滚 bump（临时栈与已访表整体归还）——
+    m.label("dq_true");
     m.e.mov_r_imm32(R::rax, 1);
-    m.jmp("de_ret");
-    m.label("de_false");
+    m.jmp("dq_ret");
+    m.label("dq_false");
     m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rax));
-    m.label("de_ret");
-    m.e.alu_rm_imm32(AluOp::Add, OpRm::Reg(R::rsp), 160);
+    m.label("dq_ret");
+    m.mov_r_sym(R::rcx, DataSym::Bump);
+    m.e.mov_r(R::rdx, mem(R::rbp, -96));
+    m.e.mov_rm_r(mem(R::rcx, 0), R::rdx);
+    m.e.alu_rm_imm32(AluOp::Add, OpRm::Reg(R::rsp), 232);
+    m.e.pop_r(R::rbx);
     m.e.pop_r(R::r15);
     m.e.pop_r(R::r14);
     m.e.pop_r(R::r13);
     m.e.pop_r(R::r12);
     m.e.pop_r(R::rbp);
     m.e.ret();
-    // —— 元素对分派（无帧——尾跳复用调用方栈）——
-    m.label("rt_pair_eq");
-    m.e.mov_r(R::r9, R::rcx); // D102：保留父记录链（本函数只用 rax/rcx/r8）
-    m.e.mov_r(R::rcx, mem(R::rdi, 0));
-    m.e.mov_r(R::r8, mem(R::rsi, 0));
+    // —— 元素对（VM pair_step）：rdi=e、rsi=f、rdx=深度 → rax=1 继续／0 不等 ——
+    //    同类容器：同引用即等；否则未访则入栈（深度＋1）。非同类容器对＝标量判等（尾跳）。
+    m.label("dq_pair");
+    m.e.mov_r(R::rax, mem(R::rdi, 0));
+    m.e.mov_r(R::rcx, mem(R::rsi, 0));
+    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rax), TAG_ARR as i8);
+    m.jcc(Cc::Ne, "dp_na");
     m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rcx), TAG_ARR as i8);
-    m.jcc(Cc::Ne, "pe_na");
-    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::r8), TAG_ARR as i8);
-    m.jcc(Cc::Ne, "pe_scalar");
-    m.jmp("pe_cont");
-    m.label("pe_na");
+    m.jcc(Cc::Ne, "dp_scalar");
+    m.jmp("dp_cont");
+    m.label("dp_na");
+    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rax), TAG_DICT as i8);
+    m.jcc(Cc::Ne, "dp_scalar");
     m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::rcx), TAG_DICT as i8);
-    m.jcc(Cc::Ne, "pe_scalar");
-    m.e.alu_rm_imm8(AluOp::Cmp, OpRm::Reg(R::r8), TAG_DICT as i8);
-    m.jcc(Cc::Ne, "pe_scalar");
-    m.label("pe_cont");
+    m.jcc(Cc::Ne, "dp_scalar");
+    m.label("dp_cont");
     m.e.mov_r(R::rax, mem(R::rdi, 8));
     m.e.mov_r(R::rcx, mem(R::rsi, 8));
     m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rax), R::rcx);
-    m.jcc(Cc::Eq, "pe_alias");
-    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdx), 1);
-    m.e.mov_r(R::rcx, R::r9);
-    m.jmp("rt_deep_eq_d"); // 尾跳（无帧——直接复用本帧栈位）
-    m.label("pe_alias");
+    m.jcc(Cc::Ne, "dp_ins");
+    m.e.mov_r_imm32(R::rax, 1);
+    m.e.ret(); // 别名即等
+    m.label("dp_ins");
+    m.e.push_r(R::rdi);
+    m.e.push_r(R::rsi);
+    m.e.push_r(R::rdx);
+    m.call("dq_hins"); // ZF=1 新插入；ZF=0 已访（不再入栈）
+    m.jcc(Cc::Ne, "dp_seen");
+    m.e.pop_r(R::rdx);
+    m.e.pop_r(R::rsi);
+    m.e.pop_r(R::rdi);
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdx), 1); // 子对深度＝本对＋1（VM pair_step 同）
+    m.jmp("dq_push"); // 尾跳：dq_push 的 rax=1 即「继续」
+    m.label("dp_seen");
+    m.e.pop_r(R::rdx);
+    m.e.pop_r(R::rsi);
+    m.e.pop_r(R::rdi);
     m.e.mov_r_imm32(R::rax, 1);
     m.e.ret();
+    m.label("dp_scalar");
+    m.jmp("rt_scalar_eq"); // 尾跳（无帧——返回值即判等结果）
+    // —— 入栈：rdi=e、rsi=f、rdx=深度 → rax=1；满则倍增（新表拷旧）——
+    m.label("dq_push");
+    m.e.push_r(R::rdi);
+    m.e.push_r(R::rsi);
+    m.e.push_r(R::rdx);
+    m.e.mov_r(R::rax, mem(R::rbp, -56));
+    m.e.alu_r_rm(AluOp::Cmp, R::rax, mem(R::rbp, -64));
+    m.jcc(Cc::B, "dp_got");
+    m.e.mov_r(R::rax, mem(R::rbp, -64));
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 1);
+    m.e.mov_rm_r(mem(R::rbp, -64), R::rax);
+    m.e.mov_r(R::rcx, R::rax);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 4);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rcx), 3);
+    m.e.mov_r(R::rdi, R::rax);
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::rdi), R::rcx);
+    bump_block(m, "dqg");
+    m.e.mov_rm_r(mem(R::rbp, -184), R::rax);
+    m.e.mov_r(R::rdi, R::rax);
+    m.e.mov_r(R::rsi, mem(R::rbp, -48));
+    m.e.mov_r(R::rdx, mem(R::rbp, -56));
+    m.e.mov_r(R::rcx, R::rdx);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rdx), 4);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rcx), 3);
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::rdx), R::rcx);
+    m.call("rt_memcpy");
+    m.e.mov_r(R::rax, mem(R::rbp, -184));
+    m.e.mov_rm_r(mem(R::rbp, -48), R::rax);
+    m.label("dp_got");
+    m.e.mov_r(R::rax, mem(R::rbp, -56));
+    m.e.mov_r(R::rcx, R::rax);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 4);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rcx), 3);
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::rax), R::rcx);
+    m.e.mov_r(R::rcx, mem(R::rbp, -48));
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::rax), R::rcx);
+    m.e.mov_r(R::rcx, mem(R::rsp, 16));
+    m.e.mov_rm_r(mem(R::rax, 0), R::rcx);
+    m.e.mov_r(R::rcx, mem(R::rsp, 8));
+    m.e.mov_rm_r(mem(R::rax, 8), R::rcx);
+    m.e.mov_r(R::rcx, mem(R::rsp, 0));
+    m.e.mov_rm_r(mem(R::rax, 16), R::rcx);
+    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -56), 1);
+    m.e.pop_r(R::rdx);
+    m.e.pop_r(R::rsi);
+    m.e.pop_r(R::rdi);
+    m.e.mov_r_imm32(R::rax, 1);
+    m.e.ret();
+    // —— 已访对插入：rax=pa、rcx=pf → ZF=1 新插入／ZF=0 已在；过半即倍增 ——
+    m.label("dq_hins");
+    m.e.push_r(R::rax);
+    m.e.push_r(R::rcx);
+    m.e.push_r(R::rax); // 对齐垫（[rsp+16]=pa、[rsp+8]=pf）
+    m.e.mov_r_imm64(R::r10, DQ_K1);
+    m.e.mov_r(R::rax, mem(R::rsp, 16));
+    m.e.shr_rm_imm8(OpRm::Reg(R::rax), 4);
+    m.e.imul_r_rm(R::rax, OpRm::Reg(R::r10));
+    m.e.mov_r_imm64(R::r10, DQ_K2);
+    m.e.mov_r(R::rcx, mem(R::rsp, 8));
+    m.e.shr_rm_imm8(OpRm::Reg(R::rcx), 4);
+    m.e.imul_r_rm(R::rcx, OpRm::Reg(R::r10));
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rcx));
+    m.e.mov_r(R::rcx, R::rax);
+    m.e.shr_rm_imm8(OpRm::Reg(R::rcx), 29);
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rcx));
+    m.e.alu_r_rm(AluOp::And, R::rax, mem(R::rbp, -80));
+    m.e.mov_r(R::rdx, R::rax); // idx
+    m.label("hi_probe");
+    m.e.mov_r(R::r11, mem(R::rbp, -72));
+    m.e.mov_r(R::rax, R::rdx);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 4);
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::r11), R::rax);
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::r11, 0), 0);
+    m.jcc(Cc::Ne, "hi_chk");
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::r11, 8), 0);
+    m.jcc(Cc::Ne, "hi_chk");
+    m.e.mov_r(R::rcx, mem(R::rsp, 16));
+    m.e.mov_rm_r(mem(R::r11, 0), R::rcx);
+    m.e.mov_r(R::rcx, mem(R::rsp, 8));
+    m.e.mov_rm_r(mem(R::r11, 8), R::rcx);
+    m.e.alu_rm_imm8(AluOp::Add, mem(R::rbp, -88), 1);
+    m.e.mov_r(R::rax, mem(R::rbp, -88));
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 1);
+    m.e.mov_r(R::rcx, mem(R::rbp, -80));
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rcx), 1);
+    m.e.alu_rm_r(AluOp::Cmp, OpRm::Reg(R::rax), R::rcx);
+    m.jcc(Cc::Be, "hi_new");
+    m.call("dq_hgrow");
+    m.label("hi_new");
+    m.e.alu_rm_imm32(AluOp::Add, OpRm::Reg(R::rsp), 24);
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rax));
+    m.e.ret(); // ZF=1
+    m.label("hi_chk");
+    m.e.mov_r(R::rcx, mem(R::rsp, 16));
+    m.e.alu_rm_r(AluOp::Cmp, mem(R::r11, 0), R::rcx);
+    m.jcc(Cc::Ne, "hi_next");
+    m.e.mov_r(R::rcx, mem(R::rsp, 8));
+    m.e.alu_rm_r(AluOp::Cmp, mem(R::r11, 8), R::rcx);
+    m.jcc(Cc::Ne, "hi_next");
+    m.e.alu_rm_imm32(AluOp::Add, OpRm::Reg(R::rsp), 24);
+    m.e.mov_r_imm32(R::rax, 1);
+    m.e.test_rm_r(OpRm::Reg(R::rax), R::rax);
+    m.e.ret(); // ZF=0
+    m.label("hi_next");
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdx), 1);
+    m.e.alu_r_rm(AluOp::And, R::rdx, mem(R::rbp, -80));
+    m.jmp("hi_probe");
+    // —— 已访表倍增：新表清零 → 旧表逐槽重散 → 换基址与掩码 ——
+    m.label("dq_hgrow");
+    m.e.mov_r(R::rax, mem(R::rbp, -80));
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rax), 1);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 1);
+    m.e.mov_r(R::rdi, R::rax);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rdi), 4);
+    m.e.push_r(R::rdi); // 暂存字节数（新槽数×16）
+    bump_block(m, "dqhg");
+    m.e.mov_rm_r(mem(R::rbp, -168), R::rax);
+    m.e.mov_r(R::rdi, mem(R::rsp, 0));
+    m.e.shr_rm_imm8(OpRm::Reg(R::rdi), 3); // 新槽数×2＝qword 数
+    m.e.mov_r(R::rcx, R::rdi);
+    m.e.mov_r(R::rdi, R::rax);
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rax));
+    m.label("hg_zl");
+    m.e.mov_rm_r(mem(R::rdi, 0), R::rax);
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdi), 8);
+    m.e.alu_rm_imm8(AluOp::Sub, OpRm::Reg(R::rcx), 1);
+    m.jcc(Cc::Ne, "hg_zl");
+    m.e.mov_r(R::rax, mem(R::rsp, 0));
+    m.e.shr_rm_imm8(OpRm::Reg(R::rax), 4); // 新槽数
+    m.e.alu_rm_imm8(AluOp::Sub, OpRm::Reg(R::rax), 1);
+    m.e.mov_rm_r(mem(R::rbp, -80), R::rax); // 新掩码
+    m.e.mov_r(R::r8, mem(R::rbp, -72)); // 旧表
+    m.e.mov_r(R::r9, mem(R::rsp, 0));
+    m.e.shr_rm_imm8(OpRm::Reg(R::r9), 5); // 旧槽数＝字节/32
+    m.label("hg_lp");
+    m.e.test_rm_r(OpRm::Reg(R::r9), R::r9);
+    m.jcc(Cc::Eq, "hg_done");
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::r8, 0), 0);
+    m.jcc(Cc::Ne, "hg_ins");
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::r8, 8), 0);
+    m.jcc(Cc::Ne, "hg_ins");
+    m.jmp("hg_adv");
+    m.label("hg_ins");
+    m.e.mov_r_imm64(R::r10, DQ_K1);
+    m.e.mov_r(R::rax, mem(R::r8, 0));
+    m.e.shr_rm_imm8(OpRm::Reg(R::rax), 4);
+    m.e.imul_r_rm(R::rax, OpRm::Reg(R::r10));
+    m.e.mov_r_imm64(R::r10, DQ_K2);
+    m.e.mov_r(R::rcx, mem(R::r8, 8));
+    m.e.shr_rm_imm8(OpRm::Reg(R::rcx), 4);
+    m.e.imul_r_rm(R::rcx, OpRm::Reg(R::r10));
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rcx));
+    m.e.mov_r(R::rcx, R::rax);
+    m.e.shr_rm_imm8(OpRm::Reg(R::rcx), 29);
+    m.e.alu_r_rm(AluOp::Xor, R::rax, OpRm::Reg(R::rcx));
+    m.e.alu_r_rm(AluOp::And, R::rax, mem(R::rbp, -80));
+    m.e.mov_r(R::rdx, R::rax);
+    m.label("hg_probe");
+    m.e.mov_r(R::r11, mem(R::rbp, -168));
+    m.e.mov_r(R::rax, R::rdx);
+    m.e.shl_rm_imm8(OpRm::Reg(R::rax), 4);
+    m.e.alu_rm_r(AluOp::Add, OpRm::Reg(R::r11), R::rax);
+    m.e.alu_rm_imm8(AluOp::Cmp, mem(R::r11, 0), 0);
+    m.jcc(Cc::Ne, "hg_next");
+    m.e.mov_r(R::rax, mem(R::r8, 0));
+    m.e.mov_rm_r(mem(R::r11, 0), R::rax);
+    m.e.mov_r(R::rax, mem(R::r8, 8));
+    m.e.mov_rm_r(mem(R::r11, 8), R::rax);
+    m.jmp("hg_adv");
+    m.label("hg_next");
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::rdx), 1);
+    m.e.alu_r_rm(AluOp::And, R::rdx, mem(R::rbp, -80));
+    m.jmp("hg_probe");
+    m.label("hg_adv");
+    m.e.alu_rm_imm8(AluOp::Add, OpRm::Reg(R::r8), 16);
+    m.e.alu_rm_imm8(AluOp::Sub, OpRm::Reg(R::r9), 1);
+    m.jmp("hg_lp");
+    m.label("hg_done");
+    m.e.mov_r(R::rax, mem(R::rbp, -168));
+    m.e.mov_rm_r(mem(R::rbp, -72), R::rax);
+    m.e.pop_r(R::rax);
+    m.e.ret();
     // —— 标量判等（ops::eq 非容器臂）——
-    m.label("pe_scalar");
     m.label("rt_scalar_eq");
     m.e.mov_r(R::rcx, mem(R::rdi, 0)); // e.tag
     m.e.mov_r(R::r8, mem(R::rsi, 0)); // f.tag
@@ -13772,7 +14036,9 @@ fn emit_fmod(m: &mut Em) {
     m.e.mov_r_imm64(R::rax, 0x7FF8_0000_0000_0000);
     m.label("fm_out");
     m.e.ret();
-    // —— 薄入口：纯 fmod＋公共调整臂（ops::floor_op 取余尾）：r≠±0 且 sign(r)≠sign(y) → r+y ——
+    // —— 薄入口：纯 fmod＋公共调整臂（ops::floor_op 取余尾）：r≠±0 且 sign(r)≠sign(y) → r+y；
+    //    r==±0 → 零号取 y（D396；蓝本 CPython float_rem 的 copysign(0, wx)——清 r 的符号位、
+    //    或上 y 的符号位；孪生 fltspec::fmod_floor_spec 零分支逐指令同构）——
     m.label("rt_fmod");
     m.call("rt_fmod_raw"); // rax = fmod(x,y)（叶：rdi/rsi 只读——调整臂仍取 rsi）
     m.label("fm_adj");
@@ -13780,7 +14046,7 @@ fn emit_fmod(m: &mut Em) {
     m.e.mov_r_imm64(R::r10, 0x7FFF_FFFF_FFFF_FFFF);
     m.e.alu_rm_r(AluOp::And, OpRm::Reg(R::rcx), R::r10);
     m.e.test_rm_r(OpRm::Reg(R::rcx), R::rcx);
-    m.jcc(Cc::Eq, "fm_adj_out"); // ±0 不调
+    m.jcc(Cc::Eq, "fm_adj_zero"); // ±0：零号取除数（D396）
     m.e.mov_r(R::rcx, R::rax);
     m.e.shr_rm_imm8(OpRm::Reg(R::rcx), 63);
     m.e.mov_r(R::rdx, R::rsi);
@@ -13792,6 +14058,12 @@ fn emit_fmod(m: &mut Em) {
     m.e.addsd(X::x0, X::x1);
     m.e.movq_r_x(R::rax, X::x0);
     m.label("fm_adj_out");
+    m.e.ret();
+    m.label("fm_adj_zero"); // r10 仍为 0x7FFF…（上方已装）
+    m.e.mov_r_imm64(R::rcx, 0x8000_0000_0000_0000);
+    m.e.alu_rm_r(AluOp::And, OpRm::Reg(R::rcx), R::rsi); // y 的符号位
+    m.e.alu_rm_r(AluOp::And, OpRm::Reg(R::rax), R::r10); // 清 r 的符号位
+    m.e.alu_rm_r(AluOp::Or, OpRm::Reg(R::rax), R::rcx);
     m.e.ret();
 }
 

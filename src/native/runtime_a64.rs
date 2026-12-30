@@ -1254,7 +1254,7 @@ const L_SG_LP: usize = 611;
 const L_SG_NOA: usize = 612;
 const L_SG_STEP: usize = 613;
 const L_SG_CUT: usize = 614;
-// 含（id 5）：字典查键全量；数组臂＝标量判等子集（容器/数族跨表征显式 die——记债）
+// 含（id 5）：字典查键全量；数组臂＝逐元素 ops::eq（D397 起 L_VALEQ：同类容器深比、余标量）
 const L_BU_HAS: usize = 615;
 const L_HA_2: usize = 616;
 const L_HD: usize = 617;
@@ -1262,15 +1262,7 @@ const L_HD_LP: usize = 618;
 const L_HD_LP2: usize = 619;
 const L_HA: usize = 620;
 const L_HA_LP: usize = 621;
-const L_HA_NULL: usize = 622;
-const L_HA_DIFF: usize = 623;
-const L_HA_NUME: usize = 624;
-const L_HA_PAY: usize = 625;
-const L_HA_STR: usize = 626;
-const L_HA_FLT: usize = 627;
-const L_HA_ALIAS: usize = 628;
-const L_HA_UNSUP: usize = 629;
-const L_HA_NEXT: usize = 630;
+// （622..630 退役：D397 起 含 数组臂逐元素走 L_VALEQ——容器深比／标量全族单源）
 const L_H_TRUE: usize = 631;
 const L_H_FALSE: usize = 632;
 // 查找（id 20）：首个命中→命中前缀码点数
@@ -1640,25 +1632,49 @@ const L_AE_DIE: usize = 1126;
 const L_AE_DIE2: usize = 1187;
 const L_AE_OK: usize = 1127;
 const L_DEEQ: usize = 1128;
-const L_DEEQ_D: usize = 1129;
-const L_DE_TRUE: usize = 1130;
-const L_DE_FALSE: usize = 1131;
-const L_DE_SCAN: usize = 1132;
-const L_DE_SCAN_NEXT: usize = 1133;
-const L_DE_SCAN_DONE: usize = 1134;
-const L_DE_OK: usize = 1135;
-const L_DE_ARR: usize = 1136;
-const L_DE_DLP: usize = 1137;
-const L_DE_DIN: usize = 1138;
-const L_DE_DFOUND: usize = 1139;
-const L_DE_ALP: usize = 1140;
-const L_DE_RET: usize = 1190;
-const L_PE_EQ: usize = 1141;
-const L_PE_NA: usize = 1142;
-const L_PE_CONT: usize = 1143;
-const L_PE_ALIAS: usize = 1144;
-const L_PE_SCALAR: usize = 1145;
-const L_PE_RET: usize = 1191;
+/// D397：rt_val_eq（x0/x1=Val*）——同类容器 → L_DEEQ、余 → L_AE_SEQ（含 等外调）
+const L_VALEQ: usize = 1467;
+const L_VEQ_NA: usize = 1468;
+/// D397：深相等迭代机内部标签（旧递归版 1129..1145／1190／1191 退役）
+const L_DQ_LOOP: usize = 1469;
+const L_DQ_GO: usize = 1470;
+const L_DQ_DLP: usize = 1471;
+const L_DQ_DIN: usize = 1472;
+const L_DQ_DFOUND: usize = 1473;
+const L_DQ_ARR: usize = 1474;
+const L_DQ_ALP: usize = 1475;
+const L_DQ_NEXT: usize = 1476;
+const L_DQ_TRUE: usize = 1477;
+const L_DQ_FALSE: usize = 1478;
+const L_DQ_RET: usize = 1479;
+const L_DQ_PAIR: usize = 1480;
+const L_DP_NA: usize = 1481;
+const L_DP_CONT: usize = 1482;
+const L_DP_ALIAS: usize = 1483;
+const L_DP_SEEN: usize = 1484;
+const L_DP_SCALAR: usize = 1485;
+const L_DQ_PUSH: usize = 1486;
+const L_DP_GOT: usize = 1487;
+const L_DQ_HINS: usize = 1488;
+const L_HI_PROBE: usize = 1489;
+const L_HI_CHK: usize = 1490;
+const L_HI_NEXT: usize = 1491;
+const L_HI_NEW: usize = 1492;
+const L_DQ_HGROW: usize = 1493;
+const L_DQ_HASH: usize = 1494;
+const L_HG_ZL: usize = 1495;
+const L_HG_ZLDONE: usize = 1496;
+const L_HG_LP: usize = 1497;
+const L_HG_ADV: usize = 1498;
+const L_HG_ADV2: usize = 1499;
+const L_HG_NEXT: usize = 1500;
+const L_HG_PROBE: usize = 1501;
+const L_HG_DONE: usize = 1502;
+const L_DQ_ZL: usize = 1503;
+const L_DQ_ZLDONE: usize = 1504;
+/// D397：深相等已访对表哈希混合常数（x86 同式）
+const DQ_K1: u64 = 0x9E37_79B9_7F4A_7C15;
+const DQ_K2: u64 = 0xC2B2_AE3D_27D4_EB4F;
 const L_AE_SEQ: usize = 1146;
 const L_SQ_NULL: usize = 1147;
 const L_SQ_BIG: usize = 1148;
@@ -1913,7 +1929,7 @@ const L_DIE_DEEP: usize = 1464;
 const L_DD_QM: usize = 1465;
 const L_DD_NAMED: usize = 1466;
 const L_RC_DMAX_DIE: usize = 1452;
-const N_LABELS: usize = 1467; // 之二十三：L_DIE_DEEP／L_DD_QM／L_DD_NAMED（1464..1466） // D339：…（1414..1437）；D385：…（1438..1452）；审查修复：L_ST_WBSKIP／L_STK_NUM_OK（1453..1454）；外审：L_BTS_Z0（1455）；之二十一：RUN 输入 memfd 族（1456..1463）
+const N_LABELS: usize = 1505; // D397：L_VALEQ／L_VEQ_NA／深相等迭代机标签（1467..1504）；旧深相等标签 1129..1145／1190／1191 退役 // 之二十三：L_DIE_DEEP／L_DD_QM／L_DD_NAMED（1464..1466） // D339：…（1414..1437）；D385：…（1438..1452）；审查修复：L_ST_WBSKIP／L_STK_NUM_OK（1453..1454）；外审：L_BTS_Z0（1455）；之二十一：RUN 输入 memfd 族（1456..1463）
 
 /// A64 `rt_builtin` 分派面（与下方线性 cmp 链同批维护；x86 历史 ID 编号）。
 /// 用途＝自举四源内置并集普查（`d257_a64_builtin_census`）：新增臂必须同批
@@ -6555,166 +6571,425 @@ pub fn emit_tabs(lay: &A64Layout) -> (Vec<u32>, RtTabs) {
     a.push(e::movz64(R64::X0, 5, 0)); // TAG_NULL
     a.push(e::movz64(R64::X1, 0, 0));
     a.b(L_BU_DONE);
-    // —— rt_deep_eq：x0/x1=两容器 Val*（调用方已证同 tag）→ x0=0/1 ——
+    // —— D397：深相等迭代机（与 VM ops::deep_eq 同构；x0/x1=两容器 Val*（调用方已证同 tag）
+    //    → x0=0/1）——修前递归＋父记录链：共享菱形 DAG 指数展开、深链先下潜后判同级标量
+    //    （原生报「比较过深」而 VM 得假）、含 偏一。现：别名即等；全局已访对表（开放寻址
+    //    16B/槽：pa,pf；过半倍增重散）；显式栈后进先出（24B/项：e,f,深度；弹出深度 ≥1000
+    //    才报）；栈与表从 bump 堆取、退出回滚 bump（作用域块；临时 BigObj 同归）。
+    //    L_VALEQ（rt_val_eq；「含」等外调）：x0/x1=Val*——同类容器 → L_DEEQ，余 → L_AE_SEQ。
+    a.place(L_VALEQ);
+    a.push(e::ldr64(R64::X9, R64::X0, 0));
+    a.push(e::ldr64(R64::X10, R64::X1, 0));
+    a.push(e::cmp_imm64(R64::X9, 7));
+    a.bcond(C64::Ne, L_VEQ_NA);
+    a.push(e::cmp_imm64(R64::X10, 7));
+    a.bcond(C64::Eq, L_DEEQ);
+    a.b(L_AE_SEQ);
+    a.place(L_VEQ_NA);
+    a.push(e::cmp_imm64(R64::X9, 8));
+    a.bcond(C64::Ne, L_AE_SEQ);
+    a.push(e::cmp_imm64(R64::X10, 8));
+    a.bcond(C64::Eq, L_DEEQ);
+    a.b(L_AE_SEQ);
+    // L_DEEQ 帧 272：sp+0 x29／+8 x30／+16 入口 bump／+24 S／+32 spn／+40 cap／+48 H／
+    //   +56 mask／+64 已访数／+72 ev／+80 fv／+88 depth／+96 ea／+104 eb／+112 n／
+    //   +120 key／+128 j／+136 新H／+144 lenB／+152 新S(留)／+160 a／+168 b／+176 eb基址／
+    //   +184 LR1(hins)／+192 LR2(hgrow)／+200 LR3(push)／+208 pa／+216 pf／+224 新槽数／
+    //   +232 E0／+240 F0／+248 D0／+256 LR4(pair)／+264 TMP1。
     a.place(L_DEEQ);
-    a.push(e::movz64(R64::X2, 0, 0)); // 深度 0
-    a.push(e::movz64(R64::X3, 0, 0)); // 父记录链空
-    a.b(L_DEEQ_D);
-    // rt_deep_eq_d：x0/x1=Val*、x2=深度、x3=父记录链 → x0=0/1
-    // 帧 144：[sp+0..16]=x29/x30；[sp+16..112]=x19–x28；[sp+112..136]=本对记录 {a,b,parent}。
-    a.place(L_DEEQ_D);
-    a.push(e::stp64(R64::X29, R64::X30, R64::Sp, -144, PairMode::Pre));
-    a.push(e::stp64(R64::X19, R64::X20, R64::Sp, 32, PairMode::Off));
-    a.push(e::stp64(R64::X21, R64::X22, R64::Sp, 48, PairMode::Off));
-    a.push(e::stp64(R64::X23, R64::X24, R64::Sp, 64, PairMode::Off));
-    a.push(e::stp64(R64::X25, R64::X26, R64::Sp, 80, PairMode::Off));
-    a.push(e::stp64(R64::X27, R64::X28, R64::Sp, 96, PairMode::Off));
-    a.push(e::mov_reg64(R64::X19, R64::X0)); // a
-    a.push(e::mov_reg64(R64::X20, R64::X1)); // b
-    a.push(e::mov_reg64(R64::X21, R64::X2)); // 深度
-    a.push(e::mov_reg64(R64::X22, R64::X3)); // 父链
-    a.push(e::ldr64(R64::X9, R64::X19, 8));
-    a.push(e::ldr64(R64::X10, R64::X20, 8));
+    a.push(e::stp64(R64::X29, R64::X30, R64::Sp, -272, PairMode::Pre));
+    a.push(e::str64(R64::X0, R64::Sp, 160));
+    a.push(e::str64(R64::X1, R64::Sp, 168));
+    // 入口 bump 存槽（先于别名短路：别名径同样经 L_DQ_RET 回滚）
+    load_addr(&mut a, R64::X9, lay.bump);
+    a.push(e::ldr64(R64::X10, R64::X9, 0));
+    a.push(e::str64(R64::X10, R64::Sp, 16));
+    // 别名指针即等
+    a.push(e::ldr64(R64::X9, R64::X0, 8));
+    a.push(e::ldr64(R64::X10, R64::X1, 8));
     a.push(e::cmp_reg64(R64::X9, R64::X10));
-    a.bcond(C64::Eq, L_DE_TRUE); // 别名指针即等
-    a.push(e::mov_reg64(R64::X23, R64::X22));
-    a.place(L_DE_SCAN);
-    a.cbz(R64::X23, L_DE_SCAN_DONE);
-    a.push(e::ldr64(R64::X9, R64::X23, 0));
-    a.push(e::cmp_reg64(R64::X9, R64::X19));
-    a.bcond(C64::Ne, L_DE_SCAN_NEXT);
-    a.push(e::ldr64(R64::X9, R64::X23, 8));
-    a.push(e::cmp_reg64(R64::X9, R64::X20));
-    a.bcond(C64::Eq, L_DE_TRUE); // 已访对命中（环终止）
-    a.place(L_DE_SCAN_NEXT);
-    a.push(e::ldr64(R64::X23, R64::X23, 16));
-    a.b(L_DE_SCAN);
-    a.place(L_DE_SCAN_DONE);
-    a.push(e::cmp_imm64(R64::X21, 1000));
-    a.bcond(C64::Lt, L_DE_OK);
+    a.bcond(C64::Eq, L_DQ_TRUE);
+    // 栈 S：64 项 × 24B＝1536
+    a.push(e::movz64(R64::X0, 64 * 24, 0));
+    a.bl(L_BUMP);
+    a.push(e::str64(R64::X0, R64::Sp, 24));
+    a.push(e::movz64(R64::X9, 64, 0));
+    a.push(e::str64(R64::X9, R64::Sp, 40));
+    a.push(e::movz64(R64::X9, 0, 0));
+    a.push(e::str64(R64::X9, R64::Sp, 32));
+    // 已访表 H：256 槽 × 16B＝4096，清零
+    a.push(e::movz64(R64::X0, 256 * 16, 0));
+    a.bl(L_BUMP);
+    a.push(e::str64(R64::X0, R64::Sp, 48));
+    a.push(e::mov_reg64(R64::X1, R64::X0));
+    a.push(e::movz64(R64::X2, 0, 0));
+    a.push(e::movz64(R64::X3, 512, 0));
+    a.place(L_DQ_ZL);
+    a.cbz(R64::X3, L_DQ_ZLDONE);
+    a.push(e::str64(R64::X2, R64::X1, 0));
+    a.push(e::add_imm64(R64::X1, R64::X1, 8, false));
+    a.push(e::sub_imm64(R64::X3, R64::X3, 1, false));
+    a.b(L_DQ_ZL);
+    a.place(L_DQ_ZLDONE);
+    a.push(e::movz64(R64::X9, 255, 0));
+    a.push(e::str64(R64::X9, R64::Sp, 56));
+    a.push(e::movz64(R64::X9, 0, 0));
+    a.push(e::str64(R64::X9, R64::Sp, 64));
+    // 顶层对入已访表与栈（深度 0）
+    a.push(e::ldr64(R64::X9, R64::Sp, 160));
+    a.push(e::ldr64(R64::X0, R64::X9, 8));
+    a.push(e::ldr64(R64::X9, R64::Sp, 168));
+    a.push(e::ldr64(R64::X1, R64::X9, 8));
+    a.bl(L_DQ_HINS);
+    a.push(e::ldr64(R64::X0, R64::Sp, 160));
+    a.push(e::ldr64(R64::X1, R64::Sp, 168));
+    a.push(e::movz64(R64::X2, 0, 0));
+    a.bl(L_DQ_PUSH);
+    // 主循环：弹出 → 深度护栏 → 走完其元素对
+    a.place(L_DQ_LOOP);
+    a.push(e::ldr64(R64::X9, R64::Sp, 32));
+    a.cbz(R64::X9, L_DQ_TRUE);
+    a.push(e::sub_imm64(R64::X9, R64::X9, 1, false));
+    a.push(e::str64(R64::X9, R64::Sp, 32));
+    a.push(e::lsl64(R64::X10, R64::X9, 4));
+    a.push(e::lsl64(R64::X11, R64::X9, 3));
+    a.push(e::add_reg64(R64::X10, R64::X10, R64::X11));
+    a.push(e::ldr64(R64::X11, R64::Sp, 24));
+    a.push(e::add_reg64(R64::X10, R64::X10, R64::X11));
+    a.push(e::ldr64(R64::X12, R64::X10, 0));
+    a.push(e::str64(R64::X12, R64::Sp, 72));
+    a.push(e::ldr64(R64::X12, R64::X10, 8));
+    a.push(e::str64(R64::X12, R64::Sp, 80));
+    a.push(e::ldr64(R64::X12, R64::X10, 16));
+    a.push(e::str64(R64::X12, R64::Sp, 88));
+    a.push(e::cmp_imm64(R64::X12, 1000));
+    a.bcond(C64::Lt, L_DQ_GO);
     a.load_static(R64::X0, SY_DEEPCYCLE);
     a.push(e::movz64(R64::X1, MSG_DEEPCYCLE.len() as u16, 0));
-    a.bl(L_DIE); // 不返回（环已先判等）
-    a.place(L_DE_OK);
-    a.push(e::str64(R64::X19, R64::Sp, 112));
-    a.push(e::str64(R64::X20, R64::Sp, 120));
-    a.push(e::str64(R64::X22, R64::Sp, 128));
-    a.push(e::ldr64(R64::X9, R64::X19, 0));
+    a.bl(L_DIE);
+    a.place(L_DQ_GO);
+    a.push(e::ldr64(R64::X9, R64::Sp, 72));
+    a.push(e::ldr64(R64::X9, R64::X9, 0));
     a.push(e::cmp_imm64(R64::X9, 7));
-    a.bcond(C64::Eq, L_DE_ARR);
-    // —— 字典：与序无关（每键在对方找同键值对）——
-    a.push(e::ldr64(R64::X23, R64::X19, 8)); // DictObjA
-    a.push(e::ldr64(R64::X24, R64::X20, 8)); // DictObjB
-    a.push(e::ldr64(R64::X25, R64::X23, 8)); // lenA
-    a.push(e::ldr64(R64::X9, R64::X24, 8)); // lenB
-    a.push(e::cmp_reg64(R64::X25, R64::X9));
-    a.bcond(C64::Ne, L_DE_FALSE);
-    a.push(e::ldr64(R64::X26, R64::X23, 24)); // ea 游标
-    a.push(e::ldr64(R64::X27, R64::X24, 24)); // eb 基址
-    a.push(e::mov_reg64(R64::X28, R64::X9)); // lenB
-    a.place(L_DE_DLP);
-    a.cbz(R64::X25, L_DE_TRUE);
-    a.push(e::ldr64(R64::X23, R64::X26, 0)); // 键 StrObj*
-    a.push(e::mov_reg64(R64::X24, R64::X27)); // eb 游标
-    a.push(e::movz64(R64::X22, 0, 0)); // j
-    a.place(L_DE_DIN);
-    a.push(e::cmp_reg64(R64::X22, R64::X28));
-    a.bcond(C64::Cs, L_DE_FALSE); // 缺键
-    a.push(e::ldr64(R64::X0, R64::X24, 0));
-    a.push(e::mov_reg64(R64::X1, R64::X23));
+    a.bcond(C64::Eq, L_DQ_ARR);
+    // —— 字典：与序无关（a 的每个键在 b 中找同键条目，键 L_STREQ）——
+    a.push(e::ldr64(R64::X9, R64::Sp, 72));
+    a.push(e::ldr64(R64::X9, R64::X9, 8));
+    a.push(e::ldr64(R64::X10, R64::Sp, 80));
+    a.push(e::ldr64(R64::X10, R64::X10, 8));
+    a.push(e::ldr64(R64::X11, R64::X9, 8));
+    a.push(e::ldr64(R64::X12, R64::X10, 8));
+    a.push(e::cmp_reg64(R64::X11, R64::X12));
+    a.bcond(C64::Ne, L_DQ_FALSE);
+    a.push(e::str64(R64::X11, R64::Sp, 112));
+    a.push(e::str64(R64::X12, R64::Sp, 144));
+    a.push(e::ldr64(R64::X11, R64::X9, 24));
+    a.push(e::str64(R64::X11, R64::Sp, 96));
+    a.push(e::ldr64(R64::X12, R64::X10, 24));
+    a.push(e::str64(R64::X12, R64::Sp, 176));
+    a.place(L_DQ_DLP);
+    a.push(e::ldr64(R64::X9, R64::Sp, 112));
+    a.cbz(R64::X9, L_DQ_NEXT);
+    a.push(e::ldr64(R64::X10, R64::Sp, 96));
+    a.push(e::ldr64(R64::X11, R64::X10, 0));
+    a.push(e::str64(R64::X11, R64::Sp, 120));
+    a.push(e::ldr64(R64::X12, R64::Sp, 176));
+    a.push(e::str64(R64::X12, R64::Sp, 104));
+    a.push(e::movz64(R64::X13, 0, 0));
+    a.push(e::str64(R64::X13, R64::Sp, 128));
+    a.place(L_DQ_DIN);
+    a.push(e::ldr64(R64::X13, R64::Sp, 128));
+    a.push(e::ldr64(R64::X14, R64::Sp, 144));
+    a.push(e::cmp_reg64(R64::X13, R64::X14));
+    a.bcond(C64::Cs, L_DQ_FALSE);
+    a.push(e::ldr64(R64::X15, R64::Sp, 104));
+    a.push(e::ldr64(R64::X0, R64::X15, 0));
+    a.push(e::ldr64(R64::X1, R64::Sp, 120));
     a.bl(L_STREQ);
-    a.cbnz(R64::X0, L_DE_DFOUND);
-    a.push(e::add_imm64(R64::X24, R64::X24, 24, false));
-    a.push(e::add_imm64(R64::X22, R64::X22, 1, false));
-    a.b(L_DE_DIN);
-    a.place(L_DE_DFOUND);
-    a.push(e::add_imm64(R64::X0, R64::X26, 8, false));
-    a.push(e::add_imm64(R64::X1, R64::X24, 8, false));
-    a.push(e::add_imm64(R64::X2, R64::X21, 1, false));
-    a.push(e::add_imm64(R64::X3, R64::Sp, 112, false));
-    a.bl(L_PE_EQ);
-    a.cbz(R64::X0, L_DE_FALSE);
-    a.push(e::add_imm64(R64::X26, R64::X26, 24, false));
-    a.push(e::sub_imm64(R64::X25, R64::X25, 1, false));
-    a.b(L_DE_DLP);
+    a.cbnz(R64::X0, L_DQ_DFOUND);
+    a.push(e::ldr64(R64::X15, R64::Sp, 104));
+    a.push(e::add_imm64(R64::X15, R64::X15, 24, false));
+    a.push(e::str64(R64::X15, R64::Sp, 104));
+    a.push(e::ldr64(R64::X13, R64::Sp, 128));
+    a.push(e::add_imm64(R64::X13, R64::X13, 1, false));
+    a.push(e::str64(R64::X13, R64::Sp, 128));
+    a.b(L_DQ_DIN);
+    a.place(L_DQ_DFOUND);
+    a.push(e::ldr64(R64::X0, R64::Sp, 96));
+    a.push(e::add_imm64(R64::X0, R64::X0, 8, false));
+    a.push(e::ldr64(R64::X1, R64::Sp, 104));
+    a.push(e::add_imm64(R64::X1, R64::X1, 8, false));
+    a.push(e::ldr64(R64::X2, R64::Sp, 88));
+    a.bl(L_DQ_PAIR);
+    a.cbz(R64::X0, L_DQ_FALSE);
+    a.push(e::ldr64(R64::X10, R64::Sp, 96));
+    a.push(e::add_imm64(R64::X10, R64::X10, 24, false));
+    a.push(e::str64(R64::X10, R64::Sp, 96));
+    a.push(e::ldr64(R64::X9, R64::Sp, 112));
+    a.push(e::sub_imm64(R64::X9, R64::X9, 1, false));
+    a.push(e::str64(R64::X9, R64::Sp, 112));
+    a.b(L_DQ_DLP);
     // —— 数组：逐元素对 ——
-    a.place(L_DE_ARR);
-    a.push(e::ldr64(R64::X23, R64::X19, 8));
-    a.push(e::ldr64(R64::X24, R64::X20, 8));
-    a.push(e::ldr64(R64::X25, R64::X23, 8));
-    a.push(e::ldr64(R64::X9, R64::X24, 8));
-    a.push(e::cmp_reg64(R64::X25, R64::X9));
-    a.bcond(C64::Ne, L_DE_FALSE);
-    a.push(e::ldr64(R64::X26, R64::X23, 24));
-    a.push(e::ldr64(R64::X27, R64::X24, 24));
-    a.place(L_DE_ALP);
-    a.cbz(R64::X25, L_DE_TRUE);
-    a.push(e::mov_reg64(R64::X0, R64::X26));
-    a.push(e::mov_reg64(R64::X1, R64::X27));
-    a.push(e::add_imm64(R64::X2, R64::X21, 1, false));
-    a.push(e::add_imm64(R64::X3, R64::Sp, 112, false));
-    a.bl(L_PE_EQ);
-    a.cbz(R64::X0, L_DE_FALSE);
-    a.push(e::add_imm64(R64::X26, R64::X26, 16, false));
-    a.push(e::add_imm64(R64::X27, R64::X27, 16, false));
-    a.push(e::sub_imm64(R64::X25, R64::X25, 1, false));
-    a.b(L_DE_ALP);
-    a.place(L_DE_TRUE);
+    a.place(L_DQ_ARR);
+    a.push(e::ldr64(R64::X9, R64::Sp, 72));
+    a.push(e::ldr64(R64::X9, R64::X9, 8));
+    a.push(e::ldr64(R64::X10, R64::Sp, 80));
+    a.push(e::ldr64(R64::X10, R64::X10, 8));
+    a.push(e::ldr64(R64::X11, R64::X9, 8));
+    a.push(e::ldr64(R64::X12, R64::X10, 8));
+    a.push(e::cmp_reg64(R64::X11, R64::X12));
+    a.bcond(C64::Ne, L_DQ_FALSE);
+    a.push(e::str64(R64::X11, R64::Sp, 112));
+    a.push(e::ldr64(R64::X11, R64::X9, 24));
+    a.push(e::str64(R64::X11, R64::Sp, 96));
+    a.push(e::ldr64(R64::X12, R64::X10, 24));
+    a.push(e::str64(R64::X12, R64::Sp, 104));
+    a.place(L_DQ_ALP);
+    a.push(e::ldr64(R64::X9, R64::Sp, 112));
+    a.cbz(R64::X9, L_DQ_NEXT);
+    a.push(e::ldr64(R64::X0, R64::Sp, 96));
+    a.push(e::ldr64(R64::X1, R64::Sp, 104));
+    a.push(e::ldr64(R64::X2, R64::Sp, 88));
+    a.bl(L_DQ_PAIR);
+    a.cbz(R64::X0, L_DQ_FALSE);
+    a.push(e::ldr64(R64::X9, R64::Sp, 96));
+    a.push(e::add_imm64(R64::X9, R64::X9, 16, false));
+    a.push(e::str64(R64::X9, R64::Sp, 96));
+    a.push(e::ldr64(R64::X9, R64::Sp, 104));
+    a.push(e::add_imm64(R64::X9, R64::X9, 16, false));
+    a.push(e::str64(R64::X9, R64::Sp, 104));
+    a.push(e::ldr64(R64::X9, R64::Sp, 112));
+    a.push(e::sub_imm64(R64::X9, R64::X9, 1, false));
+    a.push(e::str64(R64::X9, R64::Sp, 112));
+    a.b(L_DQ_ALP);
+    a.place(L_DQ_NEXT);
+    a.b(L_DQ_LOOP);
+    a.place(L_DQ_TRUE);
     a.push(e::movz64(R64::X0, 1, 0));
-    a.b(L_DE_RET);
-    a.place(L_DE_FALSE);
+    a.b(L_DQ_RET);
+    a.place(L_DQ_FALSE);
     a.push(e::movz64(R64::X0, 0, 0));
-    a.place(L_DE_RET);
-    a.push(e::ldp64(R64::X27, R64::X28, R64::Sp, 96, PairMode::Off));
-    a.push(e::ldp64(R64::X25, R64::X26, R64::Sp, 80, PairMode::Off));
-    a.push(e::ldp64(R64::X23, R64::X24, R64::Sp, 64, PairMode::Off));
-    a.push(e::ldp64(R64::X21, R64::X22, R64::Sp, 48, PairMode::Off));
-    a.push(e::ldp64(R64::X19, R64::X20, R64::Sp, 32, PairMode::Off));
-    a.push(e::ldp64(R64::X29, R64::X30, R64::Sp, 144, PairMode::Post));
+    a.place(L_DQ_RET);
+    load_addr(&mut a, R64::X9, lay.bump);
+    a.push(e::ldr64(R64::X10, R64::Sp, 16));
+    a.push(e::str64(R64::X10, R64::X9, 0));
+    a.push(e::ldp64(R64::X29, R64::X30, R64::Sp, 272, PairMode::Post));
     a.push(e::ret());
-    // —— 元素对：同类容器递归深比（先查别名），余者标量判等 ——
-    a.place(L_PE_EQ);
-    a.push(e::stp64(R64::X29, R64::X30, R64::Sp, -64, PairMode::Pre));
-    a.push(e::stp64(R64::X19, R64::X20, R64::Sp, 16, PairMode::Off));
-    a.push(e::stp64(R64::X21, R64::X22, R64::Sp, 32, PairMode::Off));
-    a.push(e::mov_reg64(R64::X19, R64::X0));
-    a.push(e::mov_reg64(R64::X20, R64::X1));
-    a.push(e::mov_reg64(R64::X21, R64::X2));
-    a.push(e::mov_reg64(R64::X22, R64::X3));
-    a.push(e::ldr64(R64::X9, R64::X19, 0));
-    a.push(e::ldr64(R64::X10, R64::X20, 0));
+    // —— 元素对：x0=e, x1=f, x2=深度 → x0=1 继续／0 不等（VM pair_step 同构）——
+    //    同类容器：同引用即等；未访则入栈（深度＋1）。非同类容器对＝标量判等（尾跳）。
+    a.place(L_DQ_PAIR);
+    a.push(e::ldr64(R64::X9, R64::X0, 0));
+    a.push(e::ldr64(R64::X10, R64::X1, 0));
     a.push(e::cmp_imm64(R64::X9, 7));
-    a.bcond(C64::Ne, L_PE_NA);
+    a.bcond(C64::Ne, L_DP_NA);
     a.push(e::cmp_imm64(R64::X10, 7));
-    a.bcond(C64::Ne, L_PE_SCALAR);
-    a.b(L_PE_CONT);
-    a.place(L_PE_NA);
+    a.bcond(C64::Ne, L_DP_SCALAR);
+    a.b(L_DP_CONT);
+    a.place(L_DP_NA);
     a.push(e::cmp_imm64(R64::X9, 8));
-    a.bcond(C64::Ne, L_PE_SCALAR);
+    a.bcond(C64::Ne, L_DP_SCALAR);
     a.push(e::cmp_imm64(R64::X10, 8));
-    a.bcond(C64::Ne, L_PE_SCALAR);
-    a.place(L_PE_CONT);
-    a.push(e::ldr64(R64::X9, R64::X19, 8));
-    a.push(e::ldr64(R64::X10, R64::X20, 8));
+    a.bcond(C64::Ne, L_DP_SCALAR);
+    a.place(L_DP_CONT);
+    a.push(e::str64(R64::X30, R64::Sp, 256));
+    a.push(e::str64(R64::X0, R64::Sp, 232));
+    a.push(e::str64(R64::X1, R64::Sp, 240));
+    a.push(e::str64(R64::X2, R64::Sp, 248));
+    a.push(e::ldr64(R64::X9, R64::X0, 8));
+    a.push(e::ldr64(R64::X10, R64::X1, 8));
     a.push(e::cmp_reg64(R64::X9, R64::X10));
-    a.bcond(C64::Eq, L_PE_ALIAS);
-    a.push(e::mov_reg64(R64::X0, R64::X19));
-    a.push(e::mov_reg64(R64::X1, R64::X20));
-    a.push(e::add_imm64(R64::X2, R64::X21, 1, false));
-    a.push(e::mov_reg64(R64::X3, R64::X22));
-    a.bl(L_DEEQ_D);
-    a.b(L_PE_RET);
-    a.place(L_PE_ALIAS);
+    a.bcond(C64::Eq, L_DP_ALIAS);
+    a.push(e::mov_reg64(R64::X0, R64::X9));
+    a.push(e::mov_reg64(R64::X1, R64::X10));
+    a.bl(L_DQ_HINS);
+    a.push(e::ldr64(R64::X30, R64::Sp, 256));
+    a.cbz(R64::X0, L_DP_SEEN);
+    a.push(e::ldr64(R64::X0, R64::Sp, 232));
+    a.push(e::ldr64(R64::X1, R64::Sp, 240));
+    a.push(e::ldr64(R64::X2, R64::Sp, 248));
+    a.push(e::add_imm64(R64::X2, R64::X2, 1, false));
+    a.b(L_DQ_PUSH);
+    a.place(L_DP_SEEN);
     a.push(e::movz64(R64::X0, 1, 0));
-    a.b(L_PE_RET);
-    a.place(L_PE_SCALAR);
-    a.push(e::mov_reg64(R64::X0, R64::X19));
-    a.push(e::mov_reg64(R64::X1, R64::X20));
-    a.bl(L_AE_SEQ);
-    a.place(L_PE_RET);
-    a.push(e::ldp64(R64::X21, R64::X22, R64::Sp, 32, PairMode::Off));
-    a.push(e::ldp64(R64::X19, R64::X20, R64::Sp, 16, PairMode::Off));
-    a.push(e::ldp64(R64::X29, R64::X30, R64::Sp, 64, PairMode::Post));
+    a.push(e::ret());
+    a.place(L_DP_ALIAS);
+    a.push(e::movz64(R64::X0, 1, 0));
+    a.push(e::ret());
+    a.place(L_DP_SCALAR);
+    a.b(L_AE_SEQ);
+    // —— 入栈：x0=e, x1=f, x2=深度 → x0=1（满则 cap×2，新块拷旧）——
+    a.place(L_DQ_PUSH);
+    a.push(e::str64(R64::X30, R64::Sp, 200));
+    a.push(e::str64(R64::X0, R64::Sp, 232));
+    a.push(e::str64(R64::X1, R64::Sp, 240));
+    a.push(e::str64(R64::X2, R64::Sp, 248));
+    a.push(e::ldr64(R64::X9, R64::Sp, 32));
+    a.push(e::ldr64(R64::X10, R64::Sp, 40));
+    a.push(e::cmp_reg64(R64::X9, R64::X10));
+    a.bcond(C64::Cc, L_DP_GOT);
+    a.push(e::lsl64(R64::X9, R64::X10, 1));
+    a.push(e::str64(R64::X9, R64::Sp, 40));
+    a.push(e::lsl64(R64::X10, R64::X9, 4));
+    a.push(e::lsl64(R64::X11, R64::X9, 3));
+    a.push(e::add_reg64(R64::X0, R64::X10, R64::X11));
+    a.bl(L_BUMP);
+    a.push(e::str64(R64::X0, R64::Sp, 208));
+    a.push(e::ldr64(R64::X1, R64::Sp, 24));
+    a.push(e::ldr64(R64::X2, R64::Sp, 32));
+    a.push(e::lsl64(R64::X10, R64::X2, 4));
+    a.push(e::lsl64(R64::X11, R64::X2, 3));
+    a.push(e::add_reg64(R64::X2, R64::X10, R64::X11));
+    a.bl(L_MEMCPY);
+    a.push(e::ldr64(R64::X9, R64::Sp, 208));
+    a.push(e::str64(R64::X9, R64::Sp, 24));
+    a.place(L_DP_GOT);
+    a.push(e::ldr64(R64::X9, R64::Sp, 32));
+    a.push(e::lsl64(R64::X10, R64::X9, 4));
+    a.push(e::lsl64(R64::X11, R64::X9, 3));
+    a.push(e::add_reg64(R64::X10, R64::X10, R64::X11));
+    a.push(e::ldr64(R64::X11, R64::Sp, 24));
+    a.push(e::add_reg64(R64::X10, R64::X10, R64::X11));
+    a.push(e::ldr64(R64::X12, R64::Sp, 232));
+    a.push(e::str64(R64::X12, R64::X10, 0));
+    a.push(e::ldr64(R64::X12, R64::Sp, 240));
+    a.push(e::str64(R64::X12, R64::X10, 8));
+    a.push(e::ldr64(R64::X12, R64::Sp, 248));
+    a.push(e::str64(R64::X12, R64::X10, 16));
+    a.push(e::add_imm64(R64::X9, R64::X9, 1, false));
+    a.push(e::str64(R64::X9, R64::Sp, 32));
+    a.push(e::ldr64(R64::X30, R64::Sp, 200));
+    a.push(e::movz64(R64::X0, 1, 0));
+    a.push(e::ret());
+    // —— 已访对插入：x0=pa, x1=pf → x0=1 新插入／0 已在；过半即倍增 ——
+    a.place(L_DQ_HINS);
+    a.push(e::str64(R64::X30, R64::Sp, 184));
+    a.push(e::str64(R64::X0, R64::Sp, 208));
+    a.push(e::str64(R64::X1, R64::Sp, 216));
+    a.bl(L_DQ_HASH);
+    a.push(e::mov_reg64(R64::X10, R64::X0));
+    a.place(L_HI_PROBE);
+    a.push(e::ldr64(R64::X11, R64::Sp, 48));
+    a.push(e::lsl64(R64::X12, R64::X10, 4));
+    a.push(e::add_reg64(R64::X11, R64::X11, R64::X12));
+    a.push(e::ldr64(R64::X13, R64::X11, 0));
+    a.cbnz(R64::X13, L_HI_CHK);
+    a.push(e::ldr64(R64::X13, R64::X11, 8));
+    a.cbnz(R64::X13, L_HI_CHK);
+    a.push(e::ldr64(R64::X13, R64::Sp, 208));
+    a.push(e::str64(R64::X13, R64::X11, 0));
+    a.push(e::ldr64(R64::X13, R64::Sp, 216));
+    a.push(e::str64(R64::X13, R64::X11, 8));
+    a.push(e::ldr64(R64::X13, R64::Sp, 64));
+    a.push(e::add_imm64(R64::X13, R64::X13, 1, false));
+    a.push(e::str64(R64::X13, R64::Sp, 64));
+    a.push(e::lsl64(R64::X14, R64::X13, 1));
+    a.push(e::ldr64(R64::X15, R64::Sp, 56));
+    a.push(e::add_imm64(R64::X15, R64::X15, 1, false));
+    a.push(e::cmp_reg64(R64::X14, R64::X15));
+    a.bcond(C64::Ls, L_HI_NEW);
+    a.bl(L_DQ_HGROW);
+    a.place(L_HI_NEW);
+    a.push(e::ldr64(R64::X30, R64::Sp, 184));
+    a.push(e::movz64(R64::X0, 1, 0));
+    a.push(e::ret());
+    a.place(L_HI_CHK);
+    a.push(e::ldr64(R64::X13, R64::Sp, 208));
+    a.push(e::ldr64(R64::X14, R64::X11, 0));
+    a.push(e::cmp_reg64(R64::X14, R64::X13));
+    a.bcond(C64::Ne, L_HI_NEXT);
+    a.push(e::ldr64(R64::X13, R64::Sp, 216));
+    a.push(e::ldr64(R64::X14, R64::X11, 8));
+    a.push(e::cmp_reg64(R64::X14, R64::X13));
+    a.bcond(C64::Ne, L_HI_NEXT);
+    a.push(e::ldr64(R64::X30, R64::Sp, 184));
+    a.push(e::movz64(R64::X0, 0, 0));
+    a.push(e::ret());
+    a.place(L_HI_NEXT);
+    a.push(e::add_imm64(R64::X10, R64::X10, 1, false));
+    a.push(e::ldr64(R64::X13, R64::Sp, 56));
+    a.push(e::and_reg64(R64::X10, R64::X10, R64::X13));
+    a.b(L_HI_PROBE);
+    // —— 已访表倍增：新表清零 → 旧表逐槽重散 → 换基址与掩码 ——
+    a.place(L_DQ_HGROW);
+    a.push(e::str64(R64::X30, R64::Sp, 192));
+    a.push(e::ldr64(R64::X9, R64::Sp, 56));
+    a.push(e::add_imm64(R64::X9, R64::X9, 1, false));
+    a.push(e::lsl64(R64::X10, R64::X9, 1));
+    a.push(e::str64(R64::X10, R64::Sp, 224));
+    a.push(e::lsl64(R64::X0, R64::X10, 4));
+    a.bl(L_BUMP);
+    a.push(e::str64(R64::X0, R64::Sp, 136));
+    a.push(e::mov_reg64(R64::X1, R64::X0));
+    a.push(e::ldr64(R64::X2, R64::Sp, 224));
+    a.push(e::lsl64(R64::X2, R64::X2, 1));
+    a.push(e::movz64(R64::X3, 0, 0));
+    a.place(L_HG_ZL);
+    a.cbz(R64::X2, L_HG_ZLDONE);
+    a.push(e::str64(R64::X3, R64::X1, 0));
+    a.push(e::add_imm64(R64::X1, R64::X1, 8, false));
+    a.push(e::sub_imm64(R64::X2, R64::X2, 1, false));
+    a.b(L_HG_ZL);
+    a.place(L_HG_ZLDONE);
+    a.push(e::ldr64(R64::X10, R64::Sp, 224));
+    a.push(e::sub_imm64(R64::X11, R64::X10, 1, false));
+    a.push(e::str64(R64::X11, R64::Sp, 56));
+    a.push(e::ldr64(R64::X8, R64::Sp, 48));
+    a.push(e::ldr64(R64::X9, R64::Sp, 224));
+    a.push(e::lsr64(R64::X9, R64::X9, 1));
+    a.place(L_HG_LP);
+    a.cbz(R64::X9, L_HG_DONE);
+    a.push(e::ldr64(R64::X11, R64::X8, 0));
+    a.push(e::ldr64(R64::X12, R64::X8, 8));
+    a.cbz(R64::X11, L_HG_ADV);
+    a.cbz(R64::X12, L_HG_ADV);
+    a.push(e::str64(R64::X9, R64::Sp, 264));
+    a.push(e::mov_reg64(R64::X0, R64::X11));
+    a.push(e::mov_reg64(R64::X1, R64::X12));
+    a.bl(L_DQ_HASH);
+    a.push(e::ldr64(R64::X9, R64::Sp, 264));
+    a.push(e::lsl64(R64::X14, R64::X0, 4));
+    a.push(e::ldr64(R64::X13, R64::Sp, 136));
+    a.push(e::add_reg64(R64::X13, R64::X13, R64::X14));
+    a.place(L_HG_PROBE);
+    a.push(e::ldr64(R64::X15, R64::X13, 0));
+    a.cbnz(R64::X15, L_HG_NEXT);
+    a.push(e::ldr64(R64::X15, R64::X8, 0));
+    a.push(e::str64(R64::X15, R64::X13, 0));
+    a.push(e::ldr64(R64::X15, R64::X8, 8));
+    a.push(e::str64(R64::X15, R64::X13, 8));
+    a.b(L_HG_ADV2);
+    a.place(L_HG_NEXT);
+    a.push(e::add_imm64(R64::X0, R64::X0, 1, false));
+    a.push(e::ldr64(R64::X15, R64::Sp, 56));
+    a.push(e::and_reg64(R64::X0, R64::X0, R64::X15));
+    a.push(e::lsl64(R64::X14, R64::X0, 4));
+    a.push(e::ldr64(R64::X13, R64::Sp, 136));
+    a.push(e::add_reg64(R64::X13, R64::X13, R64::X14));
+    a.b(L_HG_PROBE);
+    a.place(L_HG_ADV2);
+    a.push(e::ldr64(R64::X9, R64::Sp, 264));
+    a.place(L_HG_ADV);
+    a.push(e::add_imm64(R64::X8, R64::X8, 16, false));
+    a.push(e::sub_imm64(R64::X9, R64::X9, 1, false));
+    a.b(L_HG_LP);
+    a.place(L_HG_DONE);
+    a.push(e::ldr64(R64::X10, R64::Sp, 136));
+    a.push(e::str64(R64::X10, R64::Sp, 48));
+    a.push(e::ldr64(R64::X30, R64::Sp, 192));
+    a.push(e::ret());
+    // —— 哈希（x86 同式）：x0=pa, x1=pf → x0 = hash & MASK ——
+    a.place(L_DQ_HASH);
+    a.push(e::lsr64(R64::X9, R64::X0, 4));
+    load_addr(&mut a, R64::X10, DQ_K1);
+    a.push(e::mul64(R64::X9, R64::X9, R64::X10));
+    a.push(e::lsr64(R64::X11, R64::X1, 4));
+    load_addr(&mut a, R64::X10, DQ_K2);
+    a.push(e::mul64(R64::X11, R64::X11, R64::X10));
+    a.push(e::eor_reg64(R64::X9, R64::X9, R64::X11));
+    a.push(e::lsr64(R64::X11, R64::X9, 29));
+    a.push(e::eor_reg64(R64::X9, R64::X9, R64::X11));
+    a.push(e::ldr64(R64::X10, R64::Sp, 56));
+    a.push(e::and_reg64(R64::X0, R64::X9, R64::X10));
     a.push(e::ret());
     // —— 标量判等（ops::eq 非容器臂）：x0/x1=两 Val* → x0=0/1 ——
     a.place(L_AE_SEQ);
@@ -9760,8 +10035,8 @@ pub fn emit_tabs(lay: &A64Layout) -> (Vec<u32>, RtTabs) {
     a.push(e::sub_imm64(R64::X1, R64::X28, 16, false));
     a.push(e::movz64(R64::X0, 3, 0)); // TAG_STR
     a.b(L_BU_DONE);
-    // —— 含（id 5）：字典查键全量；数组臂＝标量判等子集（x86 rt_pair_eq 深比较
-    //      与数族跨表征精确比较挂账——明 die 不静默，文案 MSG_HAS_UNSUP）----
+    // —— 含（id 5）：字典查键全量；数组臂＝逐元素 ops::eq（D397 起 L_VALEQ：x86
+    //      rt_val_eq 同构——同类容器走 L_DEEQ 迭代机、余走 L_AE_SEQ 标量全族）----
     a.place(L_BU_HAS);
     a.push(e::cmp_imm64(R64::X1, 2));
     a.bcond(C64::Eq, L_HA_2);
@@ -9796,7 +10071,7 @@ pub fn emit_tabs(lay: &A64Layout) -> (Vec<u32>, RtTabs) {
     a.cbnz(R64::X0, L_H_TRUE);
     a.push(e::add_imm64(R64::X22, R64::X22, 1, false));
     a.b(L_HD_LP2);
-    a.place(L_HA); // 数组：标量子集
+    a.place(L_HA); // 数组：逐元素 ops::eq（D397：同类容器→迭代深相等、余→标量臂）
     a.push(e::sub_imm64(R64::X24, R64::X2, 16, false));
     a.push(e::ldr64(R64::X19, R64::X2, 8)); // ArrObj*
     a.push(e::ldr64(R64::X20, R64::X19, 8)); // len
@@ -9808,77 +10083,10 @@ pub fn emit_tabs(lay: &A64Layout) -> (Vec<u32>, RtTabs) {
     a.push(e::movz64(R64::X10, 16, 0));
     a.push(e::mul64(R64::X23, R64::X22, R64::X10));
     a.push(e::add_reg64(R64::X23, R64::X23, R64::X21)); // 元素 Val*
-    a.push(e::ldr64(R64::X9, R64::X23, 0)); // e.tag
-    a.push(e::ldr64(R64::X10, R64::X24, 0)); // f.tag
-    a.push(e::cmp_imm64(R64::X9, 5));
-    a.bcond(C64::Eq, L_HA_NULL);
-    a.push(e::cmp_imm64(R64::X10, 5));
-    a.bcond(C64::Eq, L_HA_NULL);
-    a.push(e::cmp_reg64(R64::X9, R64::X10));
-    a.bcond(C64::Ne, L_HA_DIFF);
-    a.push(e::cmp_imm64(R64::X9, 1));
-    a.bcond(C64::Eq, L_HA_PAY);
-    a.push(e::cmp_imm64(R64::X9, 3));
-    a.bcond(C64::Eq, L_HA_STR);
-    a.push(e::cmp_imm64(R64::X9, 2));
-    a.bcond(C64::Eq, L_HA_FLT);
-    a.push(e::cmp_imm64(R64::X9, 4));
-    a.bcond(C64::Eq, L_HA_PAY);
-    a.push(e::cmp_imm64(R64::X9, 6));
-    a.bcond(C64::Eq, L_HA_PAY);
-    a.push(e::cmp_imm64(R64::X9, 9));
-    a.bcond(C64::Eq, L_HA_PAY);
-    a.push(e::cmp_imm64(R64::X9, 7));
-    a.bcond(C64::Eq, L_HA_ALIAS);
-    a.push(e::cmp_imm64(R64::X9, 8));
-    a.bcond(C64::Eq, L_HA_ALIAS);
-    a.b(L_HA_UNSUP); // BIG×BIG
-    a.place(L_HA_DIFF);
-    a.push(e::cmp_imm64(R64::X9, 1));
-    a.bcond(C64::Eq, L_HA_NUME);
-    a.push(e::cmp_imm64(R64::X9, 2));
-    a.bcond(C64::Eq, L_HA_NUME);
-    a.push(e::cmp_imm64(R64::X9, 10));
-    a.bcond(C64::Ne, L_HA_NEXT); // 非数族跨类 → 恒不等（D107 同判）
-    a.place(L_HA_NUME);
-    a.push(e::cmp_imm64(R64::X10, 1));
-    a.bcond(C64::Eq, L_HA_UNSUP); // 数族跨表征（INT/FLT/BIG 混合）挂账
-    a.push(e::cmp_imm64(R64::X10, 2));
-    a.bcond(C64::Eq, L_HA_UNSUP);
-    a.push(e::cmp_imm64(R64::X10, 10));
-    a.bcond(C64::Eq, L_HA_UNSUP);
-    a.b(L_HA_NEXT);
-    a.place(L_HA_NULL);
-    die_s(&mut a, SY_NULLEQ, MSG_NULLEQ.len());
-    a.place(L_HA_UNSUP);
-    die_s(&mut a, SY_HAS_UNSUP, MSG_HAS_UNSUP.len());
-    a.place(L_HA_PAY);
-    a.push(e::ldr64(R64::X11, R64::X23, 8));
-    a.push(e::ldr64(R64::X12, R64::X24, 8));
-    a.push(e::cmp_reg64(R64::X11, R64::X12));
-    a.bcond(C64::Eq, L_H_TRUE);
-    a.b(L_HA_NEXT);
-    a.place(L_HA_STR);
-    a.push(e::ldr64(R64::X0, R64::X23, 8));
-    a.push(e::ldr64(R64::X1, R64::X24, 8));
-    a.bl(L_STREQ);
+    a.push(e::mov_reg64(R64::X0, R64::X23));
+    a.push(e::mov_reg64(R64::X1, R64::X24));
+    a.bl(L_VALEQ);
     a.cbnz(R64::X0, L_H_TRUE);
-    a.b(L_HA_NEXT);
-    a.place(L_HA_FLT);
-    a.push(e::ldr64(R64::X11, R64::X23, 8));
-    a.push(e::ldr64(R64::X12, R64::X24, 8));
-    a.push(e::fmov_d_gpr(0, R64::X11));
-    a.push(e::fmov_d_gpr(1, R64::X12));
-    a.push(e::fcmp_d(0, 1));
-    a.bcond(C64::Eq, L_H_TRUE); // 无序（NaN）→ Z=0 → 不等
-    a.b(L_HA_NEXT);
-    a.place(L_HA_ALIAS);
-    a.push(e::ldr64(R64::X11, R64::X23, 8));
-    a.push(e::ldr64(R64::X12, R64::X24, 8));
-    a.push(e::cmp_reg64(R64::X11, R64::X12));
-    a.bcond(C64::Eq, L_H_TRUE); // 同一对象（别名）→ 真；异对象深比较挂账
-    a.b(L_HA_UNSUP);
-    a.place(L_HA_NEXT);
     a.push(e::add_imm64(R64::X22, R64::X22, 1, false));
     a.b(L_HA_LP);
     a.place(L_H_TRUE);

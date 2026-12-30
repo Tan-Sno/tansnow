@@ -629,13 +629,19 @@ pub fn fmod_bits_spec(x: f64, y: f64) -> u64 {
     }
 }
 
-/// rt_fmod 全契约＝ops::floor_op 取余臂：fmod 位形＋公共调整臂（机器码同序）
+/// rt_fmod 全契约＝ops::floor_op 取余臂：fmod 位形＋公共调整臂（机器码同序）。
+/// D396：结果为 ±0 时取**除数**符号位（机器码＝清结果符号位、或上 y 的符号位；蓝本 CPython
+/// `float_rem` 的 `copysign(0, wx)`）。非零分支不变。
 pub fn fmod_floor_spec(x: f64, y: f64) -> u64 {
     let rb = fmod_bits_spec(x, y);
-    if rb & 0x7FFF_FFFF_FFFF_FFFF != 0 && (rb >> 63) != (y.to_bits() >> 63) {
-        (f64::from_bits(rb) + y).to_bits()
+    if rb & 0x7FFF_FFFF_FFFF_FFFF != 0 {
+        if (rb >> 63) != (y.to_bits() >> 63) {
+            (f64::from_bits(rb) + y).to_bits()
+        } else {
+            rb
+        }
     } else {
-        rb
+        (rb & 0x7FFF_FFFF_FFFF_FFFF) | (y.to_bits() & 0x8000_0000_0000_0000)
     }
 }
 
@@ -1123,6 +1129,44 @@ mod tests {
                 }
             };
             agree(f64::from_bits(xb), f64::from_bits(yb));
+        }
+    }
+
+    /// D396：fmod 孪生的零号＝**除数**符号（CPython `float_rem` 的 `copysign(0, wx)`；
+    /// `ops::d396_tests` 另以 332 对 CPython 位形表钉 VM 侧）。靶点＋系统矩阵（k·m 的四种
+    /// 符号组合，含次正规与巨数）；证红＝去掉 fmod_floor_spec 的零分支即异号半数红。
+    #[test]
+    fn fmod_zero_sign_twin_matches_python() {
+        const MASK: u64 = 0x7FFF_FFFF_FFFF_FFFF;
+        let pins: [(f64, f64, bool); 11] = [
+            (4.0, -2.0, true),
+            (-4.0, 2.0, false),
+            (0.0, -3.0, true),
+            (-0.0, 3.0, false),
+            (-0.0, -3.0, true),
+            (5.0, -5.0, true),
+            (-5.0, 5.0, false),
+            (-0.0, f64::INFINITY, false),
+            (-0.0, f64::NEG_INFINITY, true),
+            (2.5, -1.25, true),
+            (-2.5, 1.25, false),
+        ];
+        for (x, y, neg) in pins {
+            let got = fmod_floor_spec(x, y);
+            assert_eq!(got & MASK, 0, "{x} % {y} 须为零");
+            assert_eq!(got >> 63, neg as u64, "{x} % {y} 零号须随除数（CPython）");
+        }
+        for m in [0.5, 2.0, 3.0, 2.5, 1e-3, 1e300, 5e-324] {
+            for k in [1.0, 2.0, 10.0] {
+                for sx in [1.0, -1.0] {
+                    for sy in [1.0, -1.0] {
+                        let (x, y) = (sx * k * m, sy * m);
+                        let got = fmod_floor_spec(x, y);
+                        assert_eq!(got & MASK, 0, "{x} % {y} 须为零");
+                        assert_eq!(got >> 63, (y < 0.0) as u64, "{x} % {y} 零号须随除数（CPython）");
+                    }
+                }
+            }
         }
     }
 

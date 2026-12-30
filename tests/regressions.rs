@@ -3657,7 +3657,7 @@ fn doc_count_anchor() {
     let nums = ledger_numbers(&ledger);
     assert_eq!(nums.first().copied(), Some(1), "台账应从 D001 起");
     let max = *nums.last().expect("台账非空");
-    assert_eq!(max, 395, "台账最大决策号——新增决策须同批回对本断言");
+    assert_eq!(max, 397, "台账最大决策号——新增决策须同批回对本断言");
     for n in 1..=max {
         assert!(
             nums.binary_search(&n).is_ok(),
@@ -5550,7 +5550,7 @@ fn d340_law_radar() {
     let entries = d340_ledger_entries(&ledger);
     let nums: Vec<u64> = entries.iter().map(|e| e.0).collect();
     let max = *nums.last().expect("台账非空");
-    assert_eq!(max, 395, "台账上界；新增决策须同批回对本断言");
+    assert_eq!(max, 397, "台账上界；新增决策须同批回对本断言");
     for n in 1..=max {
         assert!(
             nums.binary_search(&n).is_ok(),
@@ -5949,7 +5949,7 @@ fn d342_law_radar_tiers() {
     let entries = d340_ledger_entries(&ledger);
     let nums: Vec<u64> = entries.iter().map(|e| e.0).collect();
     let max = *nums.last().expect("台账非空");
-    assert_eq!(max, 395, "D342 台账上界；新增决策须同批回对本断言");
+    assert_eq!(max, 397, "D342 台账上界；新增决策须同批回对本断言");
 
     let tiku = std::fs::read_to_string(root.join("梦码题集.md")).expect("题集在册");
     let spec_ids = d342_spec_ids(&tiku);
@@ -6054,7 +6054,7 @@ fn d342_law_radar_tiers() {
     std::fs::create_dir_all(root.join("build")).expect("建 build/");
     std::fs::write(root.join("build/法条雷达-分层.txt"), &report)
         .expect("写法条雷达分层报告");
-    assert!(report.contains("总法条：395"), "报告应含总法条数");
+    assert!(report.contains("总法条：397"), "报告应含总法条数");
     assert!(report.contains("gap 真缺：0"), "报告应含零真缺");
     assert!(
         report.contains("declared 显式基线：54"),
@@ -6165,20 +6165,20 @@ fn d343_work_rules_numbering() {
         ("总览", &zonglan),
         ("档案", &doc),
     ] {
-        assert!(text.contains("D001–D395"), "{} 法律上界未回对 D395", name);
+        assert!(text.contains("D001–D397"), "{} 法律上界未回对 D397", name);
     }
     assert!(
-        doc.contains("VERSION`（2.115.0）"),
-        "档案 §十一 VERSION 未回对 2.115.0"
+        doc.contains("VERSION`（2.116.0）"),
+        "档案 §十一 VERSION 未回对 2.116.0"
     );
     assert!(
-        !doc.contains("VERSION`（2.114.0）"),
-        "档案 §十一 仍留旧 VERSION 2.114.0"
+        !doc.contains("VERSION`（2.115.0）"),
+        "档案 §十一 仍留旧 VERSION 2.115.0"
     );
     assert!(doc.contains("983 梦码行"), "档案 §十一 梦码行锚未回对 983");
     assert!(!doc.contains("925 梦码行"), "档案 §十一 仍留旧 925 锚");
 
-    eprintln!("房规编号：60 正号＋47-bis＝61 条（5 号历史空缺，46 续段归位）；活文档上界 D395／VERSION 2.115.0／梦码锚 983");
+    eprintln!("房规编号：60 正号＋47-bis＝61 条（5 号历史空缺，46 续段归位）；活文档上界 D397／VERSION 2.116.0／梦码锚 983");
 }
 
 /// D344：题集↔法条依据链（第一层：前向链＋基线棘轮）。
@@ -6777,7 +6777,7 @@ fn d347_ignore_manifest() {
     let mut wake = std::collections::BTreeMap::new();
     for (name, _, w) in &rows {
         assert!(
-            ["换种后", "发布前", "手动"].contains(&w.as_str()),
+            ["换种后", "发布前", "手动", "收尾"].contains(&w.as_str()),
             "{} 唤醒触发器非法：{}",
             name,
             w
@@ -6785,10 +6785,11 @@ fn d347_ignore_manifest() {
         *wake.entry(w.clone()).or_insert(0usize) += 1;
     }
     eprintln!(
-        "醒锚 D347：14 个 ignore（换种后 {}／发布前 {}／手动 {}）",
+        "醒锚 D347：14 个 ignore（换种后 {}／发布前 {}／手动 {}／收尾 {}）",
         wake.get("换种后").copied().unwrap_or(0),
         wake.get("发布前").copied().unwrap_or(0),
-        wake.get("手动").copied().unwrap_or(0)
+        wake.get("手动").copied().unwrap_or(0),
+        wake.get("收尾").copied().unwrap_or(0)
     );
 }
 
@@ -14470,7 +14471,7 @@ fn release_gate_selects_wakeup_triggers() {
             }
         }
         assert_eq!(owners.len(), 1, "{name} 的归属套件须唯一，实得 {owners:?}");
-        for key in ["发布前", "换种后"] {
+        for key in ["发布前", "换种后", "收尾"] {
             if trig.contains(key) {
                 by_trigger
                     .entry(key)
@@ -14479,7 +14480,7 @@ fn release_gate_selects_wakeup_triggers() {
             }
         }
     }
-    assert_eq!(by_trigger.len(), 2, "两触发器各须有闸：{by_trigger:?}");
+    assert_eq!(by_trigger.len(), 3, "三触发器各须有闸：{by_trigger:?}");
     for (k, v) in &by_trigger {
         assert!(!v.is_empty(), "触发器「{k}」下零闸");
     }
@@ -14568,7 +14569,7 @@ fn release_gate_selects_wakeup_triggers() {
         by_trigger: &std::collections::BTreeMap<&str, Vec<String>>,
         list: &dyn Fn(&str) -> std::process::Output,
     ) {
-        for (key, mode) in [("发布前", "发布"), ("换种后", "换种")] {
+        for (key, mode) in [("发布前", "发布"), ("换种后", "换种"), ("收尾", "换种全")] {
             let o = list(mode);
             assert!(
                 o.status.success(),

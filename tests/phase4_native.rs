@@ -4169,6 +4169,109 @@ y ^= -2000
     );
 }
 
+/// D396：浮点取余 `%` 结果为 ±0 时符号随**除数**（CPython `float_rem` 的 `copysign(0, wx)`；
+/// 修前随 IEEE fmod 的被除数）。语言层观测口＝定点格式化内置 `保留(数, 位)`（负零带 `-`；
+/// 打印与 JSON 编码把 ±0 归一为「0」，比较对 ±0 同判）。VM 基线先对 Python 对拍值（独立
+/// 数据面）；原生逐字对拍（`%` 由 rt_fmod 原生产出，经模拟器的内置桥接送 `保留`）。
+#[test]
+fn d396_float_mod_zero_sign_native() {
+    let src = "文本：保留(4.0 % -2.0, 1)
+文本：保留(-4.0 % 2.0, 1)
+文本：保留(0.0 % -3.0, 1)
+文本：保留(-0.0 % 3.0, 1)
+文本：保留(5.0 % 5.0, 1)
+文本：保留(5.0 % -5.0, 1)
+文本：保留(-5.0 % 5.0, 1)
+文本：保留(-0.0 % -3.0, 1)
+文本：保留(2.5 % -1.25, 2)
+文本：保留(0.0 % -3.0, 0)
+文本：保留(-0.0 % 3.0, 0)
+文本：保留(5e-324 % -5e-324, 1)
+文本：保留(1e300 % -1e300, 1)
+文本：保留(-7.0 % 2.0, 1)
+文本：保留(7.0 % -2.0, 1)
+名 z = 4.0
+z %= -2.0
+文本：保留(z, 1)
+名 w = -4.0
+w %= 2.0
+文本：保留(w, 1)";
+    let want = "-0.0\n0.0\n-0.0\n0.0\n0.0\n-0.0\n0.0\n-0.0\n-0.00\n-0\n0\n-0.0\n-0.0\n1.0\n-1.0\n-0.0\n0.0";
+    assert_eq!(
+        String::from_utf8(vm_output(src)).unwrap(),
+        want,
+        "VM 基线（Python 对拍值）"
+    );
+    native_matches_vm(src);
+}
+
+/// D397：映像内 bump 槽地址——`_start` 的「movabs rax,Bump／movabs rcx,HeapStart／
+/// add [rax],rcx」是全映像唯一的 `48 B8 imm64 | 48 B9 imm64 | 48 01 08` 形。
+fn bump_slot_addr(img: &[u8]) -> u64 {
+    let mut hits = vec![];
+    for i in 0..img.len().saturating_sub(23) {
+        if img[i] == 0x48
+            && img[i + 1] == 0xB8
+            && img[i + 10] == 0x48
+            && img[i + 11] == 0xB9
+            && img[i + 20] == 0x48
+            && img[i + 21] == 0x01
+            && img[i + 22] == 0x08
+        {
+            hits.push(ld64(img, i + 2));
+        }
+    }
+    assert_eq!(hits.len(), 1, "bump 槽地址形须唯一：{:x?}", hits);
+    hits[0]
+}
+
+/// D397：程序跑完后的 bump 槽值（＝累计净分配的末端）。
+fn final_bump(src: &str) -> u64 {
+    let n = compile_src(src);
+    let slot = bump_slot_addr(&n.img);
+    let mut e = Emu::new(&n.img).unwrap_or_else(|e| panic!("映像装载失败：{}", e.0));
+    let r = e.run();
+    assert!(r.is_ok(), "模拟执行失败：{:?}（rip={:#x}）", r, e.rip);
+    assert_eq!(e.exit, 0, "exit={} out2={}", e.exit, String::from_utf8_lossy(&e.out2));
+    ld64(&e.mem, (slot - 0x400000) as usize)
+}
+
+/// D397：原生深相等与 VM `ops::deep_eq` 同构的迭代机（显式栈后进先出＋全局已访对＋
+/// 同引用短路＋作用域 bump 块）。修前为递归＋祖先链：①共享菱形 DAG 指数展开（两棵
+/// 「每层两个同一子节点」的 DAG 相比，VM 毫秒级、原生分钟级未竟）；②先下潜后判同级
+/// 标量——`[深1002链,1]==[深1002链',2]` VM 得假、原生报「比较过深」；③「含」的元素
+/// 比较深度偏一。
+#[test]
+fn d397_deep_eq_isomorphic_native() {
+    // ① 顺序同构：同级标量先判，不等即假（栈中更深的待办不再弹出）
+    native_matches_vm("名 x = 1\n循环 i 从 1 到 1002 { x = [x] }\n名 y = 1\n循环 i 从 1 到 1002 { y = [y] }\n文本：[x, 1] == [y, 2]\n文本：[1, x] == [2, y]\n文本：[[x], 1] == [[y], 2]\n文本：[x, 1] != [y, 2]");
+    // ② 走到底才报深：并列元素相等 → 弹出深度 1000 的条目 → D102 诊断（与 VM 逐字）
+    native_diag("名 x = 1\n循环 i 从 1 到 1002 { x = [x] }\n名 y = 1\n循环 i 从 1 到 1002 { y = [y] }\n文本：[x, 1] == [y, 1]", "比较过深（上限 1000 层）");
+    // ③ 共享菱形 DAG 线性（每棵 DAG 每层「两个同一子节点」——递归版 2^24 次比较）
+    native_matches_vm("名 L = [1]\n循环 i 从 1 到 24 { L = [L, L] }\n名 R = [1]\n循环 i 从 1 到 24 { R = [R, R] }\n文本：L == R\n名 R2 = [1]\n循环 i 从 1 到 24 { R2 = [R2, R2] }\n文本：L == R2\n文本：[L, 1] == [R, 2]\n名 R3 = [1]\n循环 i 从 1 到 24 { R3 = [R3, [R3, 0]] }\n文本：L == R3");
+    // ④ 环对（D102）：自含环相比等；叶不同不等；互含环
+    native_matches_vm("名 a = []\n追加(a, a)\n名 b = []\n追加(b, b)\n文本：a == b\n名 c = [1]\n追加(c, c)\n名 d = [1]\n追加(d, d)\n文本：c == d\n名 e = [2]\n追加(e, e)\n文本：c == e\n文本：[a, c] == [b, d]\n名 p = []\n名 q = []\n追加(p, q)\n追加(q, p)\n追加(q, 1)\n文本：p == q");
+    // ⑤ 字典：与序无关、嵌套、键集不同
+    native_matches_vm("名 p = {【a】: [1, [2, 3]], 【b】: 3}\n名 q = {【b】: 3, 【a】: [1, [2, 3]]}\n文本：p == q\n名 r = {【a】: [1, [2, 4]], 【b】: 3}\n文本：p == r\n名 s = {【a】: [1, [2, 3]]}\n文本：p == s\n文本：{【a】: 1} == {【b】: 1}\n文本：{} == {}");
+    // ⑥ 同引用短路与混合类：别名不展开；数组对字典按标量臂不等
+    native_matches_vm("名 t = [1, [2]]\n名 u = [t, t]\n文本：u == [t, t]\n文本：[1, [2]] == [1, {【k】: 2}]\n文本：[] == []\n文本：[[]] == [[]]\n文本：[[1], [2]] == [[1], [2]]");
+    // ⑦ 「含」走 rt_val_eq（每个元素各起一次深比较、深度 0 起）：环含／深链含
+    native_matches_vm("名 c = [1]\n追加(c, c)\n名 d = [1]\n追加(d, d)\n文本：含([c], d)\n文本：含([c], 5)\n文本：含([5], c)\n名 x = 1\n循环 i 从 1 到 900 { x = [x] }\n名 y = 1\n循环 i 从 1 到 900 { y = [y] }\n文本：含([x, 7], y)");
+    native_matches_vm("文本：含([1.0, 2], 1)\n文本：含([1, 2], 1.0)\n文本：含([【a】, 【b】], 【a】)\n文本：含([1.5], 1)");
+    // ⑧ 零净分配：作用域 bump 块回滚——除「比较」外逐语句相同的两个程序，跑完的 bump 槽逐字节同
+    let build = "名 L = [1]\n循环 i 从 1 到 24 { L = [L, L] }\n名 R = [1]\n循环 i 从 1 到 24 { R = [R, R] }\n名 c = []\n追加(c, c)\n名 d = []\n追加(d, d)\n名 w = [L]\n名 k = 0\n";
+    let used_src = format!(
+        "{build}循环 i 从 1 到 200 {{\n  如果 L == R {{ k += 1 }}\n  如果 c == d {{ k += 1 }}\n  如果 含(w, R) {{ k += 1 }}\n}}\n文本：k\n"
+    );
+    native_matches_vm(&used_src);
+    let base_src = format!("{build}循环 i 从 1 到 200 {{\n  k += 1\n  k += 1\n  k += 1\n}}\n文本：k\n");
+    assert_eq!(
+        final_bump(&used_src),
+        final_bump(&base_src),
+        "深比较须零净分配（栈与已访表随 bump 块回滚）"
+    );
+}
+
 /// D394：浮点整除 `//` 走 rt_floordiv（CPython `_float_div_mod` 同构：fmod→商→
 /// floor→半格吸附）。修前内联「真除＋floor」：`1.0 // 0.1` 的 x/y=10.000000000000002
 /// 取整得 10（Python 9.0）、`4.2 // 0.1` 得 42（Python 41.0）。钉值面＝Python 对拍值
